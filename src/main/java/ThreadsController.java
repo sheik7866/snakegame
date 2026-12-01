@@ -6,7 +6,10 @@ public class ThreadsController extends Thread {
 	 Tuple headSnakePos;
 	 int sizeSnake=3;
 	 long speed = 50;
-	 public static int directionSnake ;
+	 public static volatile int directionSnake ;
+	 //Direction the snake moved in on its last move. New turns are checked against this
+	 //one, not against directionSnake, which a key press overwrites before it is applied.
+	 private static volatile int appliedDirection;
 
 	 ArrayList<Tuple> positions = new ArrayList<Tuple>();
 	 Tuple foodPosition;
@@ -18,6 +21,7 @@ public class ThreadsController extends Thread {
 		
 		headSnakePos=new Tuple(positionDepart.x,positionDepart.y);
 		directionSnake = 1;
+		appliedDirection = 1;
 
 		//!!! Pointer !!!!
 		Tuple headPos = new Tuple(headSnakePos.getX(),headSnakePos.getY());
@@ -26,6 +30,28 @@ public class ThreadsController extends Thread {
 		foodPosition= new Tuple(Window.height-1,Window.width-1);
 		spawnFood(foodPosition);
 
+	 }
+
+	 //Requests a new direction from the keyboard. A turn is rejected only when it is the
+	 //exact opposite of the direction the snake is already moving in, so pressing up then
+	 //left while moving right cannot fold the snake back on itself.
+	 static synchronized void requestDirection(int direction){
+		 if(direction!=oppositeOf(appliedDirection))
+			 directionSnake = direction;
+	 }
+
+	 private static synchronized void setAppliedDirection(int direction){
+		 appliedDirection = direction;
+	 }
+
+	 private static int oppositeOf(int direction){
+		 switch(direction){
+		 	case 1: return 2;
+		 	case 2: return 1;
+		 	case 3: return 4;
+		 	case 4: return 3;
+		 	default: return 0;
+		 }
 	 }
 	 
 	 //Important part :
@@ -101,6 +127,8 @@ public class ThreadsController extends Thread {
 	 //Moves the head of the snake and refreshes the positions in the arraylist
 	 //1:right 2:left 3:top 4:bottom 0:nothing
 	 public void moveInterne(int dir){
+		 if(dir>=1 && dir<=4)
+			 setAppliedDirection(dir);
 		 switch(dir){
 		 	case 4:
 				 headSnakePos.ChangeData(headSnakePos.x,(headSnakePos.y+1)%20);
