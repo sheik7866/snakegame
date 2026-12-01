@@ -108,15 +108,15 @@ public class ThreadsController extends Thread {
 	 }
 	 
 	 //return a position not occupied by the snake
-	 private Tuple getValAleaNotInSnake(){
+	 Tuple getValAleaNotInSnake(){
 		 Tuple p ;
-		 int ranX= 0 + (int)(Math.random()*19); 
-		 int ranY= 0 + (int)(Math.random()*19); 
+		 int ranX= 0 + (int)(Math.random()*20); 
+		 int ranY= 0 + (int)(Math.random()*20); 
 		 p=new Tuple(ranX,ranY);
 		 for(int i = 0;i<=positions.size()-1;i++){
 			 if(p.getY()==positions.get(i).getX() && p.getX()==positions.get(i).getY()){
-				 ranX= 0 + (int)(Math.random()*19); 
-				 ranY= 0 + (int)(Math.random()*19); 
+				 ranX= 0 + (int)(Math.random()*20); 
+				 ranY= 0 + (int)(Math.random()*20); 
 				 p=new Tuple(ranX,ranY);
 				 i=0;
 			 }
