@@ -9,17 +9,8 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      const upgrading = keys.some((key) => key !== CACHE);
       await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
       await self.clients.claim();
-
-      /* A cached old shell may still be on screen. Reload it once onto the new worker. */
-      if (upgrading) {
-        const windows = await self.clients.matchAll({ type: 'window' });
-        await Promise.all(
-          windows.map((client) => client.navigate(client.url).catch(() => undefined))
-        );
-      }
     })()
   );
 });
