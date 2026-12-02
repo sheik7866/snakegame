@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { KitColors } from '../data/teams';
+import type { KitColors } from '../types';
 import type { MatchSimulation, SimPlayer } from './sim/MatchSimulation';
 
 const SKIN_TONES = [
@@ -63,6 +63,80 @@ function numberTexture(number: number, shirt: string, trim: string): THREE.Canva
   return texture;
 }
 
+function kitShirtTexture(kit: KitColors): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const accent = kit.accent ?? kit.trim;
+
+  if (ctx) {
+    ctx.fillStyle = kit.shirt;
+    ctx.fillRect(0, 0, 256, 256);
+
+    switch (kit.pattern ?? 'solid') {
+      case 'stripes': {
+        ctx.fillStyle = accent;
+        const width = 42;
+        for (let x = -256; x < 512; x += width * 2) ctx.fillRect(x, 0, width, 256);
+        break;
+      }
+      case 'hoops': {
+        ctx.fillStyle = accent;
+        for (let y = 18; y < 256; y += 64) ctx.fillRect(0, y, 256, 28);
+        break;
+      }
+      case 'sash': {
+        ctx.save();
+        ctx.translate(128, 128);
+        ctx.rotate(-Math.PI / 4);
+        ctx.fillStyle = accent;
+        ctx.fillRect(-200, -27, 400, 54);
+        ctx.restore();
+        break;
+      }
+      case 'checker': {
+        const size = 64;
+        ctx.fillStyle = accent;
+        for (let row = 0; row < 4; row += 1) {
+          for (let col = 0; col < 4; col += 1) {
+            if ((row + col) % 2 === 0) ctx.fillRect(col * size, row * size, size, size);
+          }
+        }
+        break;
+      }
+      case 'cross': {
+        ctx.fillStyle = accent;
+        ctx.fillRect(106, 0, 44, 256);
+        ctx.fillRect(0, 106, 256, 44);
+        break;
+      }
+      case 'halves': {
+        ctx.fillStyle = accent;
+        ctx.fillRect(128, 0, 128, 256);
+        break;
+      }
+      default:
+        break;
+    }
+
+    /* A little top-to-bottom shading keeps the flat cloth from looking plastic. */
+    const gradient = ctx.createLinearGradient(0, 0, 0, 256);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.13)');
+    gradient.addColorStop(0.45, 'rgba(255,255,255,0.02)');
+    gradient.addColorStop(1, 'rgba(0,0,0,0.1)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function hashName(value: string): number {
   let hash = 2166136261;
   for (let index = 0; index < value.length; index += 1) {
@@ -97,14 +171,17 @@ interface PlayersProps {
 export function Players({ sim, kits, controlledId }: PlayersProps) {
   const count = sim.players.length;
 
-  const torsoMesh = useRef<THREE.InstancedMesh>(null);
+  const torsoHomeMesh = useRef<THREE.InstancedMesh>(null);
+  const torsoAwayMesh = useRef<THREE.InstancedMesh>(null);
   const shortsMesh = useRef<THREE.InstancedMesh>(null);
+  const shortsHemMesh = useRef<THREE.InstancedMesh>(null);
   const shortLegMesh = useRef<THREE.InstancedMesh>(null);
   const thighMesh = useRef<THREE.InstancedMesh>(null);
   const calfMesh = useRef<THREE.InstancedMesh>(null);
   const sockBandMesh = useRef<THREE.InstancedMesh>(null);
   const bootMesh = useRef<THREE.InstancedMesh>(null);
-  const sleeveMesh = useRef<THREE.InstancedMesh>(null);
+  const sleeveHomeMesh = useRef<THREE.InstancedMesh>(null);
+  const sleeveAwayMesh = useRef<THREE.InstancedMesh>(null);
   const bicepMesh = useRef<THREE.InstancedMesh>(null);
   const forearmMesh = useRef<THREE.InstancedMesh>(null);
   const handMesh = useRef<THREE.InstancedMesh>(null);
@@ -129,6 +206,9 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
 
     const shortLeg = new THREE.CylinderGeometry(0.102, 0.115, 0.17, 12);
     shortLeg.translate(0, -0.085, 0);
+
+    const shortsHem = new THREE.TorusGeometry(0.112, 0.008, 5, 14);
+    shortsHem.rotateX(Math.PI / 2);
 
     const thigh = new THREE.CapsuleGeometry(0.075, 0.29, 4, 10);
     thigh.translate(0, -0.22, 0);
@@ -183,6 +263,7 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     return {
       torso,
       shorts,
+      shortsHem,
       shortLeg,
       thigh,
       calf,
@@ -204,18 +285,40 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     };
   }, []);
 
+  const looks = useMemo(() => sim.players.map(playerLook), [sim]);
+
+  const sideSlots = useMemo(() => {
+    let home = 0;
+    let away = 0;
+    return sim.players.map((player) => ({
+      side: player.side,
+      slot: player.side === 'home' ? home++ : away++
+    }));
+  }, [sim]);
+  const homeCount = Math.max(1, sideSlots.filter((slot) => slot.side === 'home').length);
+  const awayCount = Math.max(1, sideSlots.length - homeCount);
+
+  /* One patterned shirt texture per side, shared by torso and sleeves. */
+  const kitMaps = useMemo(
+    () => ({
+      home: kitShirtTexture(kits.home),
+      away: kitShirtTexture(kits.away)
+    }),
+    [kits]
+  );
+
   const materials = useMemo(
     () => ({
+      homeKit: new THREE.MeshStandardMaterial({ map: kitMaps.home, roughness: 0.82, metalness: 0.02 }),
+      awayKit: new THREE.MeshStandardMaterial({ map: kitMaps.away, roughness: 0.82, metalness: 0.02 }),
       kit: new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.02 }),
       skin: new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.01 }),
       hair: new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 }),
       boot: new THREE.MeshStandardMaterial({ roughness: 0.34, metalness: 0.05 }),
       eye: new THREE.MeshBasicMaterial({ color: '#17120f' })
     }),
-    []
+    [kitMaps]
   );
-
-  const looks = useMemo(() => sim.players.map(playerLook), [sim]);
 
   const numberMaps = useMemo(
     () =>
@@ -230,9 +333,10 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     () => () => {
       Object.values(geometries).forEach((geometry) => geometry.dispose());
       Object.values(materials).forEach((material) => material.dispose());
+      Object.values(kitMaps).forEach((map) => map.dispose());
       numberMaps.forEach((map) => map.dispose());
     },
-    [geometries, materials, numberMaps]
+    [geometries, materials, kitMaps, numberMaps]
   );
 
   /* Per-instance kit, skin, hair and boot colours, set once. */
@@ -248,8 +352,9 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
       const legLeft = index * 2;
       const legRight = legLeft + 1;
 
-      paint(torsoMesh.current, index, kit.shirt);
       paint(shortsMesh.current, index, kit.shorts);
+      paint(shortsHemMesh.current, legLeft, kit.trim);
+      paint(shortsHemMesh.current, legRight, kit.trim);
       paint(shortLegMesh.current, legLeft, kit.shorts);
       paint(shortLegMesh.current, legRight, kit.shorts);
       paint(thighMesh.current, legLeft, look.skin);
@@ -260,8 +365,6 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
       paint(sockBandMesh.current, legRight, kit.trim);
       paint(bootMesh.current, legLeft, look.boot);
       paint(bootMesh.current, legRight, look.boot);
-      paint(sleeveMesh.current, legLeft, kit.shirt);
-      paint(sleeveMesh.current, legRight, kit.shirt);
       paint(bicepMesh.current, legLeft, player.isGK ? kit.shirt : look.skin);
       paint(bicepMesh.current, legRight, player.isGK ? kit.shirt : look.skin);
       paint(forearmMesh.current, legLeft, player.isGK ? kit.shirt : look.skin);
@@ -281,14 +384,13 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     });
 
     [
-      torsoMesh,
       shortsMesh,
+      shortsHemMesh,
       shortLegMesh,
       thighMesh,
       calfMesh,
       sockBandMesh,
       bootMesh,
-      sleeveMesh,
       bicepMesh,
       forearmMesh,
       handMesh,
@@ -390,8 +492,13 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     };
 
     const hidePlayer = (index: number) => {
+      const layout = sideSlots[index];
+      const torso = layout.side === 'home' ? torsoHomeMesh.current : torsoAwayMesh.current;
+      hide(torso, layout.slot);
+      const sleeves = layout.side === 'home' ? sleeveHomeMesh.current : sleeveAwayMesh.current;
+      hide(sleeves, layout.slot * 2);
+      hide(sleeves, layout.slot * 2 + 1);
       [
-        torsoMesh,
         shortsMesh,
         neckMesh,
         headMesh,
@@ -401,12 +508,12 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
         collarMesh
       ].forEach((ref) => hide(ref.current, index));
       [
+        shortsHemMesh,
         shortLegMesh,
         thighMesh,
         calfMesh,
         sockBandMesh,
         bootMesh,
-        sleeveMesh,
         bicepMesh,
         forearmMesh,
         handMesh,
@@ -450,6 +557,7 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
       }
 
       const look = looks[index];
+      const layout = sideSlots[index];
       const yaw = player.facing;
       const speed = Math.hypot(player.vel.x, player.vel.z);
       const stride = Math.min(1, speed / 6.8);
@@ -487,8 +595,17 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
 
       rig.root.updateMatrixWorld(true);
 
-      setStatic(torsoMesh.current, index, rig.upper, 0, 0.36, 0);
+      setStatic(
+        layout.side === 'home' ? torsoHomeMesh.current : torsoAwayMesh.current,
+        layout.slot,
+        rig.upper,
+        0,
+        0.36,
+        0
+      );
       setStatic(shortsMesh.current, index, rig.root, 0, 0.01, 0);
+      setStatic(shortsHemMesh.current, index * 2, rig.hipLeft, 0, -0.166, 0);
+      setStatic(shortsHemMesh.current, index * 2 + 1, rig.hipRight, 0, -0.166, 0);
       setStatic(neckMesh.current, index, rig.upper, 0, 0.6, 0);
       setStatic(headMesh.current, index, rig.upper, 0, 0.78, 0);
       setStatic(hairMesh.current, index, rig.upper, 0, 0.796, -0.003);
@@ -520,9 +637,10 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
         bootMesh.current.setMatrixAt(index * 2, rig.ankleLeft.matrixWorld);
         bootMesh.current.setMatrixAt(index * 2 + 1, rig.ankleRight.matrixWorld);
       }
-      if (sleeveMesh.current) {
-        sleeveMesh.current.setMatrixAt(index * 2, rig.shoulderLeft.matrixWorld);
-        sleeveMesh.current.setMatrixAt(index * 2 + 1, rig.shoulderRight.matrixWorld);
+      const sleeves = layout.side === 'home' ? sleeveHomeMesh.current : sleeveAwayMesh.current;
+      if (sleeves) {
+        sleeves.setMatrixAt(layout.slot * 2, rig.shoulderLeft.matrixWorld);
+        sleeves.setMatrixAt(layout.slot * 2 + 1, rig.shoulderRight.matrixWorld);
       }
       if (bicepMesh.current) {
         bicepMesh.current.setMatrixAt(index * 2, rig.shoulderLeft.matrixWorld);
@@ -554,14 +672,17 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     }
 
     [
-      torsoMesh,
+      torsoHomeMesh,
+      torsoAwayMesh,
       shortsMesh,
+      shortsHemMesh,
       shortLegMesh,
       thighMesh,
       calfMesh,
       sockBandMesh,
       bootMesh,
-      sleeveMesh,
+      sleeveHomeMesh,
+      sleeveAwayMesh,
       bicepMesh,
       forearmMesh,
       handMesh,
@@ -587,14 +708,17 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
 
   return (
     <group>
-      <instancedMesh ref={torsoMesh} args={[geometries.torso, materials.kit, count]} frustumCulled={false} />
+      <instancedMesh ref={torsoHomeMesh} args={[geometries.torso, materials.homeKit, homeCount]} frustumCulled={false} />
+      <instancedMesh ref={torsoAwayMesh} args={[geometries.torso, materials.awayKit, awayCount]} frustumCulled={false} />
       <instancedMesh ref={shortsMesh} args={[geometries.shorts, materials.kit, count]} frustumCulled={false} />
+      <instancedMesh ref={shortsHemMesh} args={[geometries.shortsHem, materials.kit, count * 2]} frustumCulled={false} />
       <instancedMesh ref={shortLegMesh} args={[geometries.shortLeg, materials.kit, count * 2]} frustumCulled={false} />
       <instancedMesh ref={thighMesh} args={[geometries.thigh, materials.skin, count * 2]} frustumCulled={false} />
       <instancedMesh ref={calfMesh} args={[geometries.calf, materials.kit, count * 2]} frustumCulled={false} />
       <instancedMesh ref={sockBandMesh} args={[geometries.sockBand, materials.kit, count * 2]} frustumCulled={false} />
       <instancedMesh ref={bootMesh} args={[geometries.boot, materials.boot, count * 2]} frustumCulled={false} />
-      <instancedMesh ref={sleeveMesh} args={[geometries.sleeve, materials.kit, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={sleeveHomeMesh} args={[geometries.sleeve, materials.homeKit, homeCount * 2]} frustumCulled={false} />
+      <instancedMesh ref={sleeveAwayMesh} args={[geometries.sleeve, materials.awayKit, awayCount * 2]} frustumCulled={false} />
       <instancedMesh ref={bicepMesh} args={[geometries.bicep, materials.skin, count * 2]} frustumCulled={false} />
       <instancedMesh ref={forearmMesh} args={[geometries.forearm, materials.skin, count * 2]} frustumCulled={false} />
       <instancedMesh ref={handMesh} args={[geometries.hand, materials.skin, count * 2]} frustumCulled={false} />

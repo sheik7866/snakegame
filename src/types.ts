@@ -22,6 +22,30 @@ export type FlagPattern =
   | 'chevron'
   | 'solid';
 
+/** The graphic treatment on a shirt, independent of its flag. */
+export type KitPattern =
+  | 'solid'
+  | 'stripes'
+  | 'hoops'
+  | 'sash'
+  | 'checker'
+  | 'cross'
+  | 'halves';
+
+export interface KitBase {
+  shirt: string;
+  trim: string;
+  shorts: string;
+  socks: string;
+  /** Secondary shirt colour used by the pattern. */
+  accent?: string;
+  pattern?: KitPattern;
+}
+
+export interface KitColors extends KitBase {
+  outline: string;
+}
+
 export interface Team {
   id: string;
   code: string;
@@ -31,7 +55,7 @@ export interface Team {
   ratings: TeamRatings;
   overall: number;
   flag: { pattern: FlagPattern; colors: string[] };
-  kit: { shirt: string; trim: string; shorts: string; socks: string };
+  kit: KitBase;
 }
 
 export type CardKind = 'yellow' | 'red';

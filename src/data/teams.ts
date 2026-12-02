@@ -1,4 +1,4 @@
-import type { FlagPattern, Team } from '../types';
+import type { FlagPattern, KitBase, KitColors, Team } from '../types';
 
 /**
  * The 48 qualified nations for the 2026 World Cup, in the official group draw
@@ -84,6 +84,74 @@ const RAW: RawTeam[] = [
   ['PAN', 'Panama', 'L', 'CONCACAF', 73, 74, 74, 76, 'canton', '#ffffff', '#d21034', '#005293']
 ];
 
+/**
+ * Recognisable home colourways for all 48 sides. These are simplified
+ * interpretations of the national shirts, not replica artwork: the goal is to
+ * identify the team from the touchline by its colour, pattern and trim. The
+ * pattern/accent pair drives the shirt texture in the 3D player model.
+ */
+const TEAM_KITS: Record<string, KitBase> = {
+  MEX: { shirt: '#006847', trim: '#ffffff', accent: '#ce1126', shorts: '#ffffff', socks: '#ce1126', pattern: 'solid' },
+  RSA: { shirt: '#ffb612', trim: '#007749', accent: '#007749', shorts: '#007749', socks: '#ffb612', pattern: 'solid' },
+  KOR: { shirt: '#d0172b', trim: '#ffffff', accent: '#0047a0', shorts: '#0047a0', socks: '#d0172b', pattern: 'solid' },
+  CZE: { shirt: '#d7141a', trim: '#ffffff', accent: '#11457e', shorts: '#11457e', socks: '#d7141a', pattern: 'solid' },
+
+  CAN: { shirt: '#d80621', trim: '#ffffff', accent: '#ffffff', shorts: '#d80621', socks: '#d80621', pattern: 'solid' },
+  BIH: { shirt: '#002f6c', trim: '#fecb00', accent: '#fecb00', shorts: '#ffffff', socks: '#002f6c', pattern: 'solid' },
+  QAT: { shirt: '#8a1538', trim: '#ffffff', accent: '#ffffff', shorts: '#ffffff', socks: '#8a1538', pattern: 'solid' },
+  SUI: { shirt: '#d52b1e', trim: '#ffffff', accent: '#ffffff', shorts: '#ffffff', socks: '#d52b1e', pattern: 'cross' },
+
+  BRA: { shirt: '#ffdf00', trim: '#009c3b', accent: '#009c3b', shorts: '#002776', socks: '#ffffff', pattern: 'solid' },
+  MAR: { shirt: '#c1272d', trim: '#006233', accent: '#006233', shorts: '#006233', socks: '#c1272d', pattern: 'solid' },
+  HAI: { shirt: '#00209f', trim: '#d21034', accent: '#d21034', shorts: '#00209f', socks: '#d21034', pattern: 'solid' },
+  SCO: { shirt: '#0b2a5b', trim: '#ffffff', accent: '#ffffff', shorts: '#ffffff', socks: '#0b2a5b', pattern: 'solid' },
+
+  USA: { shirt: '#f2f5f8', trim: '#1b2a5b', accent: '#b22234', shorts: '#1b2a5b', socks: '#f2f5f8', pattern: 'solid' },
+  PAR: { shirt: '#d52b1e', trim: '#0038a8', accent: '#ffffff', shorts: '#0038a8', socks: '#ffffff', pattern: 'stripes' },
+  AUS: { shirt: '#ffcd00', trim: '#00843d', accent: '#00843d', shorts: '#00843d', socks: '#ffcd00', pattern: 'solid' },
+  TUR: { shirt: '#e30a17', trim: '#ffffff', accent: '#ffffff', shorts: '#ffffff', socks: '#e30a17', pattern: 'solid' },
+
+  GER: { shirt: '#f2f4f7', trim: '#111111', accent: '#111111', shorts: '#111111', socks: '#f2f4f7', pattern: 'solid' },
+  ECU: { shirt: '#ffdd00', trim: '#034ea2', accent: '#ed1c24', shorts: '#034ea2', socks: '#ffdd00', pattern: 'solid' },
+  CIV: { shirt: '#f77f00', trim: '#ffffff', accent: '#009e60', shorts: '#ffffff', socks: '#009e60', pattern: 'solid' },
+  CUW: { shirt: '#002b7f', trim: '#f9e814', accent: '#f9e814', shorts: '#002b7f', socks: '#f9e814', pattern: 'solid' },
+
+  NED: { shirt: '#f36c21', trim: '#132448', accent: '#132448', shorts: '#132448', socks: '#f36c21', pattern: 'solid' },
+  JPN: { shirt: '#1b2a6b', trim: '#d7003a', accent: '#ffffff', shorts: '#1b2a6b', socks: '#1b2a6b', pattern: 'solid' },
+  SWE: { shirt: '#fecc00', trim: '#006aa7', accent: '#006aa7', shorts: '#006aa7', socks: '#fecc00', pattern: 'solid' },
+  TUN: { shirt: '#e70013', trim: '#ffffff', accent: '#ffffff', shorts: '#ffffff', socks: '#e70013', pattern: 'solid' },
+
+  BEL: { shirt: '#c8102e', trim: '#fdda24', accent: '#111111', shorts: '#111111', socks: '#c8102e', pattern: 'solid' },
+  EGY: { shirt: '#ce1126', trim: '#ffffff', accent: '#000000', shorts: '#000000', socks: '#ce1126', pattern: 'solid' },
+  IRN: { shirt: '#f4f6f8', trim: '#239f40', accent: '#da0000', shorts: '#ffffff', socks: '#ffffff', pattern: 'solid' },
+  NZL: { shirt: '#f4f6f8', trim: '#101827', accent: '#101827', shorts: '#101827', socks: '#f4f6f8', pattern: 'solid' },
+
+  ESP: { shirt: '#c60b1e', trim: '#f1bf00', accent: '#f1bf00', shorts: '#0b2a5b', socks: '#c60b1e', pattern: 'solid' },
+  URU: { shirt: '#74acdf', trim: '#0b1f3a', accent: '#ffffff', shorts: '#101827', socks: '#101827', pattern: 'solid' },
+  KSA: { shirt: '#006c35', trim: '#ffffff', accent: '#ffffff', shorts: '#ffffff', socks: '#006c35', pattern: 'solid' },
+  CPV: { shirt: '#003893', trim: '#ffffff', accent: '#cf2027', shorts: '#003893', socks: '#cf2027', pattern: 'solid' },
+
+  FRA: { shirt: '#1b2a5b', trim: '#ef4135', accent: '#ffffff', shorts: '#f3f5f9', socks: '#ef4135', pattern: 'solid' },
+  SEN: { shirt: '#00853f', trim: '#fdef42', accent: '#ffffff', shorts: '#ffffff', socks: '#00853f', pattern: 'solid' },
+  NOR: { shirt: '#ba0c2f', trim: '#ffffff', accent: '#00205b', shorts: '#ffffff', socks: '#ba0c2f', pattern: 'solid' },
+  IRQ: { shirt: '#006c35', trim: '#ffffff', accent: '#000000', shorts: '#ffffff', socks: '#006c35', pattern: 'solid' },
+
+  ARG: { shirt: '#5b9ecf', trim: '#0b1f3a', accent: '#ffffff', shorts: '#101827', socks: '#ffffff', pattern: 'stripes' },
+  ALG: { shirt: '#f4f6f8', trim: '#006233', accent: '#006233', shorts: '#ffffff', socks: '#006233', pattern: 'solid' },
+  AUT: { shirt: '#ed2939', trim: '#ffffff', accent: '#ffffff', shorts: '#ffffff', socks: '#ed2939', pattern: 'solid' },
+  JOR: { shirt: '#f4f6f8', trim: '#ce1126', accent: '#007a3d', shorts: '#101827', socks: '#ffffff', pattern: 'solid' },
+
+  POR: { shirt: '#c8102e', trim: '#006233', accent: '#ffd100', shorts: '#006233', socks: '#c8102e', pattern: 'solid' },
+  COL: { shirt: '#fcd116', trim: '#003893', accent: '#ce1126', shorts: '#003893', socks: '#ce1126', pattern: 'solid' },
+  UZB: { shirt: '#f4f6f8', trim: '#0099b5', accent: '#1eb53a', shorts: '#0099b5', socks: '#ffffff', pattern: 'solid' },
+  COD: { shirt: '#007fff', trim: '#f7d618', accent: '#ce1021', shorts: '#007fff', socks: '#f7d618', pattern: 'solid' },
+
+  ENG: { shirt: '#f4f6f8', trim: '#1b2a4a', accent: '#cf081f', shorts: '#1b2a4a', socks: '#f4f6f8', pattern: 'solid' },
+  CRO: { shirt: '#f5f7fa', trim: '#171796', accent: '#ff0000', shorts: '#171796', socks: '#f5f7fa', pattern: 'checker' },
+  GHA: { shirt: '#f4f6f8', trim: '#ce1126', accent: '#fcd116', shorts: '#f4f6f8', socks: '#f4f6f8', pattern: 'sash' },
+  PAN: { shirt: '#d21034', trim: '#ffffff', accent: '#005293', shorts: '#005293', socks: '#d21034', pattern: 'solid' }
+};
+
 export const TEAMS: Team[] = RAW.map(
   ([code, name, group, confederation, attack, midfield, defence, goalkeeper, pattern, c1, c2, c3]) => ({
     id: code,
@@ -94,7 +162,7 @@ export const TEAMS: Team[] = RAW.map(
     ratings: { attack, midfield, defence, goalkeeper },
     overall: Math.round((attack + midfield + defence + goalkeeper) / 4),
     flag: { pattern, colors: [c1, c2, c3] },
-    kit: { shirt: c1, trim: c2, shorts: c3, socks: c1 }
+    kit: TEAM_KITS[code] ?? { shirt: c1, trim: c2, shorts: c3, socks: c1 }
   })
 );
 
@@ -122,14 +190,6 @@ function luminance(hex: string): number {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }
 
-export interface KitColors {
-  shirt: string;
-  trim: string;
-  shorts: string;
-  socks: string;
-  outline: string;
-}
-
 /**
  * Resolve both sides' kits, switching the away side to its change colours when
  * the two shirts would be hard to tell apart on a small screen.
@@ -142,11 +202,14 @@ export function resolveKits(home: Team, away: Team): { home: KitColors; away: Ki
 
   if (tooClose) {
     const change = away.flag.colors.find((c) => Math.abs(luminance(c) - luminance(homeKit.shirt)) > 0.16);
+    const light = luminance(homeKit.shirt) > 0.5;
     awayKit = {
-      shirt: change ?? (luminance(homeKit.shirt) > 0.5 ? '#101827' : '#f2f6fb'),
-      trim: luminance(homeKit.shirt) > 0.5 ? '#f2f6fb' : '#101827',
-      shorts: luminance(homeKit.shirt) > 0.5 ? '#101827' : '#f2f6fb',
-      socks: luminance(homeKit.shirt) > 0.5 ? '#101827' : '#f2f6fb',
+      shirt: change ?? (light ? '#101827' : '#f2f6fb'),
+      trim: light ? '#f2f6fb' : '#101827',
+      shorts: light ? '#101827' : '#f2f6fb',
+      socks: light ? '#101827' : '#f2f6fb',
+      pattern: 'solid',
+      accent: light ? '#f2f6fb' : '#101827',
       outline: '#0a1220'
     };
   }
