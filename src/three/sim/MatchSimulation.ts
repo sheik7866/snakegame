@@ -1434,7 +1434,10 @@ export class MatchSimulation {
   }
 
   private clockLabel(): string {
-    return `${this.minute()}'`;
+    const progress = clamp(this.elapsed / this.halfSeconds, 0, 1);
+    const seconds = Math.floor((this.half === 1 ? 0 : 45 * 60) + progress * 45 * 60);
+    const minutes = Math.floor(seconds / 60).toString().padStart(2, '0');
+    return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
   }
 
 }

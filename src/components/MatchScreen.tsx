@@ -5,6 +5,7 @@ import { Flag } from './Flag';
 import { MatchReport } from './MatchReport';
 import { MatchScene, type Quality } from '../three/MatchScene';
 import {
+  FIELD,
   MatchSimulation,
   type SimCard,
   type SimSnapshot
@@ -176,78 +177,48 @@ export function MatchScreen({
 
   return (
     <div className={`match-screen ${practice ? 'is-practice' : ''}`}>
-      <div className="scoreboard">
-        <div className="score-team">
-          <Flag team={home} size={30} />
-          <span className="score-name">
-            <strong>{home.name}</strong>
-            <small>{userSide === 'home' ? 'You' : 'Opponent'}</small>
-            {(snapshot.homeYellows > 0 || snapshot.homeReds > 0) && (
-              <span className="card-chips">
-                {snapshot.homeYellows > 0 && (
-                  <i className="mini-card is-yellow">{snapshot.homeYellows}</i>
-                )}
-                {snapshot.homeReds > 0 && <i className="mini-card is-red">{snapshot.homeReds}</i>}
-              </span>
-            )}
-          </span>
-        </div>
-
-        <div className="score-middle">
-          <div className="score-line">
-            <span>{homeScore}</span>
-            <i>–</i>
-            <span>{awayScore}</span>
-          </div>
-          <div className="score-clock">
-            {practice ? 'Practice' : snapshot.clock}
-            {!practice && <span className="half-tag">{snapshot.half === 1 ? '1st half' : '2nd half'}</span>}
-          </div>
-        </div>
-
-        <div className="score-team is-right">
-          <span className="score-name">
-            <strong>{away.name}</strong>
-            <small>{userSide === 'away' ? 'You' : 'Opponent'}</small>
-            {(snapshot.awayYellows > 0 || snapshot.awayReds > 0) && (
-              <span className="card-chips">
-                {snapshot.awayYellows > 0 && (
-                  <i className="mini-card is-yellow">{snapshot.awayYellows}</i>
-                )}
-                {snapshot.awayReds > 0 && <i className="mini-card is-red">{snapshot.awayReds}</i>}
-              </span>
-            )}
-          </span>
-          <Flag team={away} size={30} />
-        </div>
-      </div>
-
-      <div className="match-meta">
-        <span className="player-chip">
-          <i className="player-dot" /> #{snapshot.controlledNumber} · {snapshot.controlledName}
-        </span>
-        <span>Possession {snapshot.possession}%</span>
-        <span>
-          Shots {snapshot.shotsHome} – {snapshot.shotsAway}
-        </span>
-        <span>
-          Cards {snapshot.homeYellows}–{snapshot.awayYellows}
-          {snapshot.homeReds + snapshot.awayReds > 0
-            ? ` · Reds ${snapshot.homeReds}–${snapshot.awayReds}`
-            : ''}
-        </span>
-        {(snapshot.homeMen < 11 || snapshot.awayMen < 11) && (
-          <span className="men-short">
-            {snapshot.homeMen} v {snapshot.awayMen} on the pitch
-          </span>
-        )}
-        <span className="meta-hint">
-          WASD move · Space pass · J shoot · K tackle · Shift sprint · [ ] zoom
-        </span>
-      </div>
-
       <div className="pitch-wrap pitch-wrap-3d" onWheel={onWheel}>
         <Scene sim={sim} zoom={zoom} quality={quality} />
+
+        <div className="match-topbar">
+          {!intro && !result && (
+            <button
+              type="button"
+              className="match-pause"
+              aria-label={paused ? 'Resume match' : 'Pause match'}
+              onClick={() => setPausedBoth(!pausedRef.current)}
+            >
+              <span className="pause-bars" aria-hidden="true">
+                ❚❚
+              </span>
+            </button>
+          )}
+
+          <div
+            className="match-scorebar"
+            aria-label={`${home.name} ${homeScore}, ${away.name} ${awayScore}`}
+          >
+            <span className={`match-team ${userSide === 'home' ? 'is-you' : ''}`}>
+              <Flag team={home} size={20} />
+              <b>{home.code}</b>
+            </span>
+            <span className="score-line">
+              <strong>{homeScore}</strong>
+              <i>–</i>
+              <strong>{awayScore}</strong>
+            </span>
+            <span className={`match-team is-away ${userSide === 'away' ? 'is-you' : ''}`}>
+              <b>{away.code}</b>
+              <Flag team={away} size={20} />
+            </span>
+            <span className="score-clock">
+              <b>{practice ? 'PRACTICE' : snapshot.clock}</b>
+              {!practice && (
+                <small>{snapshot.half === 1 ? '1ST HALF' : '2ND HALF'}</small>
+              )}
+            </span>
+          </div>
+        </div>
 
         {snapshot.message && !intro && !result && (
           <div className={`match-banner phase-${snapshot.phase}`}>{snapshot.message}</div>
@@ -289,28 +260,67 @@ export function MatchScreen({
           </div>
         )}
 
-        <div className="match-controls">
-          <button type="button" className="ghost-btn" onClick={() => setZoom((value) => Math.min(1, value + 0.1))}>
-            Zoom +
-          </button>
-          <button type="button" className="ghost-btn" onClick={() => setZoom((value) => Math.max(0, value - 0.1))}>
-            Zoom −
-          </button>
-          <button type="button" className="ghost-btn" onClick={() => setPausedBoth(!paused)}>
-            {paused ? '▶ Resume' : '⏸ Pause'}
-          </button>
-        </div>
-
         {paused && !result && (
-          <div className="overlay">
-            <div className="overlay-card">
+          <div className="overlay match-pause-overlay">
+            <div className="overlay-card pause-card">
               <p className="kicker">Match paused</p>
               <h2>
-                {home.name} vs {away.name}
+                {home.name} <span className="pause-vs">vs</span> {away.name}
               </h2>
-              <p className="overlay-text">
-                Camera zoom {Math.round(zoom * 100)}% · drag or use the buttons to reframe.
+              <div className="pause-score">
+                {homeScore} <i>–</i> {awayScore}
+              </div>
+
+              <div className="pause-stats">
+                <span>
+                  <b>{snapshot.possession}%</b>
+                  <small>Possession</small>
+                </span>
+                <span>
+                  <b>
+                    {snapshot.shotsHome}–{snapshot.shotsAway}
+                  </b>
+                  <small>Shots</small>
+                </span>
+                <span>
+                  <b>
+                    {snapshot.homeYellows}–{snapshot.awayYellows}
+                  </b>
+                  <small>Cards</small>
+                </span>
+                <span>
+                  <b>
+                    {snapshot.homeMen}–{snapshot.awayMen}
+                  </b>
+                  <small>On pitch</small>
+                </span>
+              </div>
+
+              <p className="pause-player">
+                Controlling{' '}
+                <strong>
+                  #{snapshot.controlledNumber} · {snapshot.controlledName}
+                </strong>
               </p>
+
+              <div className="pause-zoom">
+                <button
+                  type="button"
+                  onClick={() => setZoom((value) => Math.max(0, value - 0.1))}
+                  aria-label="Zoom out"
+                >
+                  −
+                </button>
+                <span>Camera {Math.round(zoom * 100)}%</span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((value) => Math.min(1, value + 0.1))}
+                  aria-label="Zoom in"
+                >
+                  +
+                </button>
+              </div>
+
               <div className="overlay-actions">
                 <button type="button" className="btn btn-primary" onClick={() => setPausedBoth(false)}>
                   Resume
@@ -319,6 +329,10 @@ export function MatchScreen({
                   Quit match
                 </button>
               </div>
+
+              <p className="pause-hint">
+                WASD move · Space pass · J shoot · K tackle · Shift sprint · [ ] zoom
+              </p>
             </div>
           </div>
         )}
@@ -333,11 +347,10 @@ export function MatchScreen({
             onContinue={() => onFinish(result)}
           />
         )}
-      </div>
 
-      {!result && !intro && !paused && (
-        <TouchControls sim={sim} />
-      )}
+        {!result && !intro && !paused && <TouchControls sim={sim} />}
+        {!result && !intro && !paused && <MiniMap sim={sim} />}
+      </div>
     </div>
   );
 }
@@ -389,22 +402,18 @@ function TouchControls({ sim }: { sim: MatchSimulation }) {
         onPointerUp={release}
         onPointerCancel={release}
       >
+        <span className="stick-mark is-up">▲</span>
+        <span className="stick-mark is-right">▶</span>
+        <span className="stick-mark is-down">▼</span>
+        <span className="stick-mark is-left">◀</span>
         <span className="stick-knob" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />
       </div>
 
-      <div className="action-pad">
-        <button type="button" className="ctrl ctrl-pass" onPointerDown={() => sim.press('pass')}>
-          Pass
-        </button>
-        <button type="button" className="ctrl ctrl-shoot" onPointerDown={() => sim.press('shoot')}>
-          Shoot
-        </button>
-        <button type="button" className="ctrl ctrl-tackle" onPointerDown={() => sim.press('tackle')}>
-          Tackle
-        </button>
+      <div className="action-cluster">
         <button
           type="button"
-          className="ctrl ctrl-sprint"
+          className="match-action is-sprint"
+          aria-label="Sprint"
           onPointerDown={() => {
             sim.input.sprint = true;
           }}
@@ -418,9 +427,78 @@ function TouchControls({ sim }: { sim: MatchSimulation }) {
             sim.input.sprint = false;
           }}
         >
-          Sprint
+          <b>»</b>
+          <span>Sprint</span>
+        </button>
+        <button
+          type="button"
+          className="match-action is-tackle"
+          aria-label="Tackle"
+          onPointerDown={() => sim.press('tackle')}
+        >
+          <b>C</b>
+          <span>Tackle</span>
+        </button>
+        <button
+          type="button"
+          className="match-action is-shoot"
+          aria-label="Shoot"
+          onPointerDown={() => sim.press('shoot')}
+        >
+          <b>A</b>
+          <span>Shoot</span>
+        </button>
+        <button
+          type="button"
+          className="match-action is-pass"
+          aria-label="Pass"
+          onPointerDown={() => sim.press('pass')}
+        >
+          <b>B</b>
+          <span>Pass</span>
         </button>
       </div>
+    </div>
+  );
+}
+
+function MiniMap({ sim }: { sim: MatchSimulation }) {
+  const user = sim.userSide;
+  const attacking = user === 'home' ? sim.ball.pos.x >= 0 : sim.ball.pos.x <= 0;
+  const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+  const spot = (z: number, x: number) => ({
+    cx: 4 + clamp01((z + FIELD.halfWidth) / (FIELD.halfWidth * 2)) * 82,
+    cy: 4 + clamp01((x + FIELD.halfLength) / (FIELD.halfLength * 2)) * 120
+  });
+  const ball = spot(sim.ball.pos.z, sim.ball.pos.x);
+
+  return (
+    <div className="mini-map" aria-hidden="true">
+      <svg viewBox="0 0 90 128">
+        <rect x="3" y="3" width="84" height="122" rx="5" className="mini-frame" />
+        <line x1="3" y1="64" x2="87" y2="64" className="mini-line" />
+        <circle cx="45" cy="64" r="12" className="mini-line" />
+        <rect x="26" y="3" width="38" height="13" className="mini-line" />
+        <rect x="26" y="112" width="38" height="13" className="mini-line" />
+        {sim.players
+          .filter((player) => !player.sentOff && !player.suspended)
+          .map((player) => {
+            const point = spot(player.pos.z, player.pos.x);
+            return (
+              <circle
+                key={player.id}
+                cx={point.cx}
+                cy={point.cy}
+                r={player.isGK ? 2.6 : 2}
+                className={player.side === user ? 'mini-user' : 'mini-opp'}
+              />
+            );
+          })}
+        <circle cx={ball.cx} cy={ball.cy} r="2.4" className="mini-ball" />
+      </svg>
+      <span className={`attack-tag ${attacking ? 'is-attacking' : 'is-defending'}`}>
+        {attacking ? 'ATTACKING' : 'DEFENDING'}
+      </span>
     </div>
   );
 }
