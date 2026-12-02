@@ -335,7 +335,7 @@ export function MatchScreen({
         )}
       </div>
 
-      {!result && !intro && (
+      {!result && !intro && !paused && (
         <TouchControls sim={sim} />
       )}
     </div>
@@ -412,6 +412,9 @@ function TouchControls({ sim }: { sim: MatchSimulation }) {
             sim.input.sprint = false;
           }}
           onPointerLeave={() => {
+            sim.input.sprint = false;
+          }}
+          onPointerCancel={() => {
             sim.input.sprint = false;
           }}
         >

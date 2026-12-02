@@ -1065,7 +1065,7 @@ button {
 .action-pad {
   display: grid;
   grid-template-columns: repeat(2, 68px);
-  grid-template-rows: repeat(2, 68px);
+  grid-template-rows: repeat(2, 68px) 44px;
   gap: 8px;
 }
 
@@ -1106,6 +1106,9 @@ button {
 }
 
 .ctrl-sprint {
+  grid-column: 1 / -1;
+  border-radius: 14px;
+  font-size: 10px;
   background: rgba(46, 224, 138, 0.16);
   border-color: rgba(46, 224, 138, 0.4);
 }
@@ -1776,7 +1779,7 @@ tr.is-third .td-pos {
 
   .action-pad {
     grid-template-columns: repeat(2, 62px);
-    grid-template-rows: repeat(2, 62px);
+    grid-template-rows: repeat(2, 62px) 44px;
   }
 
   .stick {
@@ -2746,4 +2749,125 @@ tr.is-third .td-pos {
 html,
 body {
   overflow-x: hidden;
+}
+
+/*
+ * Landscape phones: the pitch and the touch controls have to share one screen.
+ * Pin the match to the viewport, let the pitch take the remaining height and
+ * float the controls over its lower corners instead of stacking them below.
+ */
+@media (max-height: 560px) and (orientation: landscape) {
+  .match-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    max-width: none;
+    margin: 0;
+    padding: max(4px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .match-screen .scoreboard {
+    flex: none;
+    padding: 2px 0 4px;
+  }
+
+  .match-screen .match-meta {
+    flex: none;
+    gap: 8px;
+    padding-bottom: 4px;
+    font-size: 9px;
+  }
+
+  .match-screen .pitch-wrap-3d {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    aspect-ratio: auto;
+  }
+
+  .match-screen .touch-controls {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    z-index: 6;
+    padding: 0 max(16px, env(safe-area-inset-left)) 0 max(16px, env(safe-area-inset-right));
+    pointer-events: none;
+  }
+
+  .match-screen .stick,
+  .match-screen .action-pad {
+    pointer-events: auto;
+  }
+
+  .match-screen .stick {
+    width: 96px;
+    height: 96px;
+  }
+
+  .match-screen .stick-knob {
+    top: calc(50% - 19px);
+    left: calc(50% - 19px);
+    width: 38px;
+    height: 38px;
+  }
+
+  .match-screen .action-pad {
+    grid-template-columns: repeat(2, 52px);
+    grid-template-rows: repeat(2, 52px) 40px;
+    gap: 5px;
+  }
+
+  .match-screen .ctrl {
+    font-size: 9px;
+  }
+
+  .match-screen .ctrl-shoot {
+    border-radius: 26px;
+  }
+
+  .match-screen .ctrl-sprint {
+    border-radius: 12px;
+    font-size: 8.5px;
+  }
+
+  .match-screen .match-controls {
+    top: 6px;
+    right: 6px;
+  }
+
+  /* Reports and pause panels are taller than the pitch: use the whole screen. */
+  .pitch-wrap-3d > .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+  }
+
+  .match-report {
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
+}
+
+/* Portrait phones: keep the stick and action buttons under the thumbs. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .match-screen .touch-controls {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    z-index: 6;
+    padding: 0 max(20px, env(safe-area-inset-left)) 0 max(20px, env(safe-area-inset-right));
+    pointer-events: none;
+  }
+
+  .match-screen .stick,
+  .match-screen .action-pad {
+    pointer-events: auto;
+  }
 }
