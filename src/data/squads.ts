@@ -1373,10 +1373,40 @@ const SHAPE: { role: SquadRole; count: number }[] = [
   { role: 'FWD', count: 3 }
 ];
 
+const ROLE_RANK: Record<SquadRole, number> = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
+
 /**
- * The XI the match engine uses: a 4-3-3 picked from the squad by caps, which
- * favours each nation's established internationals. Falls back to the best
- * remaining outfielders if a squad is short in one position.
+ * The XI for a saved selection, ordered to fill the engine's 4-3-3 slots.
+ * A selection that does not name eleven distinct squad players, or that leaves
+ * the side without exactly one goalkeeper, falls back to the default XI.
+ */
+export function lineupFromNumbers(teamId: string, numbers?: number[] | null): SquadPlayer[] {
+  const squad = squadFor(teamId);
+  if (!numbers || numbers.length !== 11 || squad.length === 0) return startingEleven(teamId);
+
+  const picked: SquadPlayer[] = [];
+  for (const number of numbers) {
+    const player = squad.find((candidate) => candidate.number === number);
+    if (!player || picked.includes(player)) return startingEleven(teamId);
+    picked.push(player);
+  }
+
+  const keepers = picked.filter((player) => player.role === 'GK');
+  if (keepers.length !== 1) return startingEleven(teamId);
+
+  const outfield = picked
+    .filter((player) => player.role !== 'GK')
+    .sort(
+      (a, b) => ROLE_RANK[a.role] - ROLE_RANK[b.role] || b.caps - a.caps || a.number - b.number
+    );
+
+  return [...keepers, ...outfield];
+}
+
+/**
+ * The XI the match engine uses by default: a 4-3-3 picked from the squad by
+ * caps, which favours each nation's established internationals. Falls back to
+ * the best remaining outfielders if a squad is short in one position.
  */
 export function startingEleven(teamId: string): SquadPlayer[] {
   const squad = squadFor(teamId);

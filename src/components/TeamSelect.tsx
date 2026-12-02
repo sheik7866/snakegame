@@ -6,6 +6,7 @@ import { Flag } from './Flag';
 
 interface TeamSelectProps {
   mode: GameModeId;
+  lineups: Record<string, number[]>;
   onBack: () => void;
   onConfirm: (ids: string[]) => void;
 }
@@ -40,6 +41,11 @@ const MODE_COPY: Record<GameModeId, { title: string; hint: string; needed: numbe
     title: 'Team selection',
     hint: 'Browse all 48 nations, their kits and editorial ratings.',
     needed: 1
+  },
+  squad: {
+    title: 'Squad management',
+    hint: 'Pick the eleven that starts.',
+    needed: 1
   }
 };
 
@@ -51,10 +57,20 @@ const ROLE_LABELS: Record<SquadRole, string> = {
   FWD: 'Forwards'
 };
 
-function SquadView({ teamId, onClose }: { teamId: string; onClose: () => void }) {
+function SquadView({
+  teamId,
+  lineups,
+  onClose
+}: {
+  teamId: string;
+  lineups: Record<string, number[]>;
+  onClose: () => void;
+}) {
   const team = getTeam(teamId);
   const players = squadFor(teamId);
-  const starters = new Set(startingEleven(teamId).map((player) => player.number));
+  const starters = new Set(
+    lineups[teamId] ?? startingEleven(teamId).map((player) => player.number)
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -107,7 +123,7 @@ function SquadView({ teamId, onClose }: { teamId: string; onClose: () => void })
         </div>
 
         <p className="squad-note">
-          XI marks the starting eleven the match engine picks. Caps are from the published
+          XI marks the starting eleven the match engine will use. Caps are from the published
           pre-tournament squad list.
         </p>
       </div>
@@ -137,7 +153,7 @@ function RatingBars({ team }: { team: (typeof TEAMS)[number] }) {
   );
 }
 
-export function TeamSelect({ mode, onBack, onConfirm }: TeamSelectProps) {
+export function TeamSelect({ mode, lineups, onBack, onConfirm }: TeamSelectProps) {
   const copy = MODE_COPY[mode];
   const [selected, setSelected] = useState<string[]>([]);
   const [group, setGroup] = useState<string>('All');
@@ -254,7 +270,13 @@ export function TeamSelect({ mode, onBack, onConfirm }: TeamSelectProps) {
 
       {teams.length === 0 && <p className="empty">No nation matches that search.</p>}
 
-      {squadTeamId && <SquadView teamId={squadTeamId} onClose={() => setSquadTeamId(null)} />}
+      {squadTeamId && (
+        <SquadView
+          teamId={squadTeamId}
+          lineups={lineups}
+          onClose={() => setSquadTeamId(null)}
+        />
+      )}
 
       <div className="select-bar">
         <div className="select-summary">

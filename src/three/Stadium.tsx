@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FIELD } from './sim/MatchSimulation';
@@ -12,13 +12,114 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return merged ?? new THREE.BufferGeometry();
 }
 
-const STRIPES = 16;
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
 
-function stripLightness(index: number): string {
-  return index % 2 === 0 ? '#1f7a3d' : '#1a6b35';
+function canvasTexture(
+  width: number,
+  height: number,
+  draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) draw(ctx, width, height);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 /* ───────────────────────────── pitch ───────────────────────────── */
+
+const GRASS_TEXTURE_WIDTH = 1024;
+const GRASS_TEXTURE_HEIGHT = 664;
+
+function grassTexture(): THREE.CanvasTexture {
+  const random = seeded(0x51ee7);
+  const texture = canvasTexture(GRASS_TEXTURE_WIDTH, GRASS_TEXTURE_HEIGHT, (ctx, width, height) => {
+    ctx.fillStyle = '#135c2b';
+    ctx.fillRect(0, 0, width, height);
+
+    /* Mowing stripes running goal to goal. */
+    const stripes = 16;
+    const stripeWidth = width / stripes;
+    for (let index = 0; index < stripes; index += 1) {
+      ctx.fillStyle = index % 2 === 0 ? 'rgba(206,255,214,0.045)' : 'rgba(0,12,6,0.07)';
+      ctx.fillRect(index * stripeWidth, 0, stripeWidth, height);
+    }
+
+    /* Soft light falloff: brighter under the floodlights, darker at the edges. */
+    const wash = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.46,
+      height * 0.12,
+      width * 0.5,
+      height * 0.5,
+      height * 0.92
+    );
+    wash.addColorStop(0, 'rgba(202,255,214,0.075)');
+    wash.addColorStop(0.62, 'rgba(255,255,255,0.015)');
+    wash.addColorStop(1, 'rgba(1,16,8,0.3)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, width, height);
+
+    /* Fine blades: thousands of tiny translucent strokes break up the flat colour. */
+    for (let blade = 0; blade < 42000; blade += 1) {
+      const x = random() * width;
+      const y = random() * height;
+      const tall = Math.abs(y - height / 2) / (height / 2);
+      ctx.fillStyle =
+        random() > 0.52
+          ? `rgba(196,255,190,${0.035 + random() * 0.05})`
+          : `rgba(0,34,12,${0.045 + random() * 0.06})`;
+      ctx.fillRect(x, y, 0.7 + random() * 1.6, 1.6 + random() * 2.8 + tall * 1.2);
+    }
+
+    /* Faint mow lines across the stripes keep the turf from looking printed. */
+    for (let line = 0; line < 140; line += 1) {
+      const y = random() * height;
+      ctx.fillStyle = `rgba(255,255,255,${0.012 + random() * 0.018})`;
+      ctx.fillRect(0, y, width, 0.8 + random() * 1.4);
+    }
+
+    /* Scuffed goalmouths and a worn centre spot. */
+    const wear = (cx: number, cy: number, rx: number, ry: number, strength: number) => {
+      const patch = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry));
+      patch.addColorStop(0, `rgba(120,88,44,${strength})`);
+      patch.addColorStop(0.55, `rgba(96,92,48,${strength * 0.45})`);
+      patch.addColorStop(1, 'rgba(60,80,40,0)');
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, ry / Math.max(rx, ry));
+      ctx.translate(-cx, -cy);
+      ctx.fillStyle = patch;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(rx, ry), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    wear(width * 0.055, height * 0.5, 78, 128, 0.24);
+    wear(width * 0.945, height * 0.5, 78, 128, 0.22);
+    wear(width * 0.5, height * 0.5, 70, 90, 0.16);
+
+    /* Darker touchline margin, like the strip the linesman patrols. */
+    const margin = ctx.createLinearGradient(0, 0, 0, height);
+    margin.addColorStop(0, 'rgba(0,18,8,0.28)');
+    margin.addColorStop(0.1, 'rgba(0,18,8,0.04)');
+    margin.addColorStop(0.9, 'rgba(0,18,8,0.04)');
+    margin.addColorStop(1, 'rgba(0,18,8,0.3)');
+    ctx.fillStyle = margin;
+    ctx.fillRect(0, 0, width, height);
+  });
+  texture.anisotropy = 8;
+  return texture;
+}
 
 function Markings() {
   const geometry = useMemo(() => {
@@ -77,6 +178,9 @@ function Markings() {
         arc * 2,
         48
       );
+
+      /* Goal line behind the posts, so the net meets a real line. */
+      addPlane(line, FIELD.goalHalfWidth * 2 + 0.6, goalLine, 0);
     }
 
     return merge(parts);
@@ -85,35 +189,69 @@ function Markings() {
   useEffect(() => () => geometry.dispose(), [geometry]);
 
   return (
-    <mesh geometry={geometry}>
-      <meshBasicMaterial color="#eef5ff" transparent opacity={0.85} />
+    <mesh geometry={geometry} renderOrder={1}>
+      <meshBasicMaterial color="#eef5ff" transparent opacity={0.82} toneMapped={false} depthWrite={false} />
     </mesh>
   );
 }
 
 function Pitch() {
-  const stripes = useMemo(() => {
-    const width = (FIELD.halfLength * 2) / STRIPES;
-    return Array.from({ length: STRIPES }, (_, index) => ({
-      x: -FIELD.halfLength + width / 2 + index * width,
-      width,
-      color: stripLightness(index)
-    }));
+  const anisotropy = useThree((state) => state.gl.capabilities.getMaxAnisotropy());
+  const texture = useMemo(() => {
+    const map = grassTexture();
+    map.anisotropy = Math.min(8, Math.max(1, anisotropy));
+    map.needsUpdate = true;
+    return map;
+  }, [anisotropy]);
+
+  const corners = useMemo(() => {
+    const poles: THREE.BufferGeometry[] = [];
+    const cloths: THREE.BufferGeometry[] = [];
+    for (const xSign of [-1, 1]) {
+      for (const zSign of [-1, 1]) {
+        const x = xSign * FIELD.halfLength;
+        const z = zSign * FIELD.halfWidth;
+        const pole = new THREE.CylinderGeometry(0.035, 0.045, 1.6, 6);
+        pole.translate(x, 0.8, z);
+        poles.push(pole);
+
+        const cloth = new THREE.PlaneGeometry(0.58, 0.36);
+        cloth.translate(0.29, 1.38, 0);
+        cloth.rotateY(zSign > 0 ? 0 : Math.PI);
+        cloth.translate(x, 0, z);
+        cloths.push(cloth);
+      }
+    }
+    return { poles: merge(poles), cloths: merge(cloths) };
   }, []);
+
+  useEffect(
+    () => () => {
+      texture.dispose();
+      corners.poles.dispose();
+      corners.cloths.dispose();
+    },
+    [texture, corners]
+  );
 
   return (
     <group>
-      <mesh rotation-x={-Math.PI / 2} position={[0, -0.04, 0]}>
-        <planeGeometry args={[FIELD.halfLength * 2 + 12, FIELD.halfWidth * 2 + 12]} />
-        <meshStandardMaterial color="#123c22" roughness={1} />
+      {/* Surrounding apron, a touch darker than the playing surface. */}
+      <mesh rotation-x={-Math.PI / 2} position={[0, -0.06, 0]}>
+        <planeGeometry args={[FIELD.halfLength * 2 + 16, FIELD.halfWidth * 2 + 16]} />
+        <meshStandardMaterial color="#0e2a1c" roughness={1} metalness={0} />
       </mesh>
-      {stripes.map((stripe) => (
-        <mesh key={stripe.x} rotation-x={-Math.PI / 2} position={[stripe.x, 0, 0]}>
-          <planeGeometry args={[stripe.width, FIELD.halfWidth * 2]} />
-          <meshStandardMaterial color={stripe.color} roughness={0.92} />
-        </mesh>
-      ))}
+      <mesh rotation-x={-Math.PI / 2}>
+        <planeGeometry args={[FIELD.halfLength * 2, FIELD.halfWidth * 2]} />
+        <meshStandardMaterial map={texture} roughness={0.94} metalness={0.02} />
+      </mesh>
       <Markings />
+      <mesh geometry={corners.poles}>
+        <meshStandardMaterial color="#dbe4f2" roughness={0.5} metalness={0.2} />
+      </mesh>
+      <mesh geometry={corners.cloths}>
+        <meshStandardMaterial color="#ffd166" roughness={0.7} side={THREE.DoubleSide} />
+      </mesh>
     </group>
   );
 }
@@ -131,20 +269,20 @@ function buildNetGeometry(goalX: number, direction: number): THREE.BufferGeometr
     points.push(x1, y1, z1, x2, y2, z2);
   };
 
-  for (let z = -half; z <= half + 0.001; z += 0.42) push(back, 0, z, back, height, z);
-  for (let y = 0; y <= height + 0.001; y += 0.35) push(back, y, -half, back, y, half);
+  for (let z = -half; z <= half + 0.001; z += 0.3) push(back, 0, z, back, height, z);
+  for (let y = 0; y <= height + 0.001; y += 0.26) push(back, y, -half, back, y, half);
 
   for (const side of [-1, 1]) {
-    for (let x = goalX; direction > 0 ? x <= back + 0.001 : x >= back - 0.001; x += direction * 0.42) {
+    for (let x = goalX; direction > 0 ? x <= back + 0.001 : x >= back - 0.001; x += direction * 0.3) {
       push(x, 0, side * half, x, height, side * half);
     }
-    for (let y = 0; y <= height + 0.001; y += 0.35) {
+    for (let y = 0; y <= height + 0.001; y += 0.26) {
       push(goalX, y, side * half, back, y, side * half);
     }
   }
 
-  for (let z = -half; z <= half + 0.001; z += 0.42) push(goalX, height, z, back, height, z);
-  for (let x = goalX; direction > 0 ? x <= back + 0.001 : x >= back - 0.001; x += direction * 0.42) {
+  for (let z = -half; z <= half + 0.001; z += 0.3) push(goalX, height, z, back, height, z);
+  for (let x = goalX; direction > 0 ? x <= back + 0.001 : x >= back - 0.001; x += direction * 0.3) {
     push(x, height, -half, x, height, half);
   }
 
@@ -164,14 +302,24 @@ function Goals() {
       const postHeight = FIELD.goalHeight;
 
       for (const zSide of [-1, 1]) {
-        const post = new THREE.CylinderGeometry(0.075, 0.075, postHeight, 10);
+        const post = new THREE.CylinderGeometry(0.08, 0.08, postHeight, 12);
         post.translate(goalX, postHeight / 2, zSide * FIELD.goalHalfWidth);
         parts.push(post);
+
+        /* Back stanchion, so the net has a frame behind it. */
+        const stanchion = new THREE.CylinderGeometry(0.055, 0.055, postHeight * 0.82, 8);
+        stanchion.translate(goalX + side * 2.1, postHeight * 0.41, zSide * FIELD.goalHalfWidth);
+        parts.push(stanchion);
       }
-      const bar = new THREE.CylinderGeometry(0.075, 0.075, FIELD.goalHalfWidth * 2, 10);
+      const bar = new THREE.CylinderGeometry(0.08, 0.08, FIELD.goalHalfWidth * 2, 12);
       bar.rotateX(Math.PI / 2);
       bar.translate(goalX, FIELD.goalHeight, 0);
       parts.push(bar);
+
+      const backBar = new THREE.CylinderGeometry(0.05, 0.05, FIELD.goalHalfWidth * 2, 8);
+      backBar.rotateX(Math.PI / 2);
+      backBar.translate(goalX + side * 2.1, FIELD.goalHeight * 0.82, 0);
+      parts.push(backBar);
 
       netParts.push(buildNetGeometry(goalX, side));
     }
@@ -189,119 +337,263 @@ function Goals() {
 
   return (
     <group>
-      <mesh geometry={frame} castShadow>
-        <meshStandardMaterial color="#f6faff" roughness={0.28} metalness={0.15} />
+      <mesh geometry={frame}>
+        <meshStandardMaterial color="#f7fbff" roughness={0.24} metalness={0.12} />
       </mesh>
-      <lineSegments geometry={nets}>
-        <lineBasicMaterial color="#e8f1ff" transparent opacity={0.32} />
+      <lineSegments geometry={nets} renderOrder={2}>
+        <lineBasicMaterial color="#eef5ff" transparent opacity={0.38} toneMapped={false} depthWrite={false} />
       </lineSegments>
     </group>
   );
 }
 
-/* ───────────────────────────── stands & crowd ───────────────────────────── */
+/* ───────────────────────────── crowd ───────────────────────────── */
 
-const CROWD_COLOURS = [
-  '#f1f5fb', '#ffd166', '#e0566b', '#2ee08a', '#5cc8ff', '#b39cff', '#ff8c42', '#1b2b46',
-  '#dfe7f2', '#f0a72b', '#3a6ea5', '#d9e2ee'
+const FAN_SHIRTS = [
+  '#d8dee8', '#c9d3e1', '#b9c4d4', '#e7ebf1', '#a9b6c8', '#8f9db2', '#2b3346', '#3a4356',
+  '#cfd6e0', '#b4bfcd', '#dbe1ea', '#7f8b9d', '#c2c9d5', '#98a3b4', '#cfc6b2', '#d9c9a8',
+  '#d9b25e', '#bd4f5f', '#2aa870', '#4a9fd0', '#8f7fd0', '#d4783c', '#7a3047', '#226a48'
 ];
 
-interface Seat {
+const FAN_SKIN = ['#e8b98f', '#d9a273', '#c0875c', '#a36a45', '#7b4a2d', '#5c3620', '#f1c9a6'];
+
+interface Fan {
   x: number;
   y: number;
   z: number;
-  colour: THREE.Color;
-  phase: number;
+  yaw: number;
+  scale: number;
+  shirt: THREE.Color;
+  head: THREE.Color;
 }
 
-function buildSeats(quality: 'high' | 'balanced'): Seat[] {
-  const seats: Seat[] = [];
-  const step = quality === 'high' ? 1.55 : 2.1;
-  const tiers = 3;
+const TIER_STEP = 4.1;
+const TIER_RISE = 1.95;
+const TOUCHLINE_START = 41.4;
+const GOAL_END_START = 62.3;
+
+function buildFans(quality: 'high' | 'balanced'): Fan[] {
+  const fans: Fan[] = [];
+  const random = seeded(0x2f1a9e);
+  const shirts = FAN_SHIRTS.map((colour) => new THREE.Color(colour));
+  const skins = FAN_SKIN.map((colour) => new THREE.Color(colour));
+
+  const tiers = quality === 'high' ? 4 : 3;
+  const rows = quality === 'high' ? 3 : 2;
+  const step = quality === 'high' ? 0.95 : 1.35;
+  const rowGap = rows === 3 ? 1.5 : 1.7;
+
+  const push = (x: number, baseY: number, z: number, yaw: number) => {
+    fans.push({
+      x: x + (random() - 0.5) * 0.18,
+      y: baseY + (random() - 0.5) * 0.05,
+      z: z + (random() - 0.5) * 0.18,
+      yaw: yaw + (random() - 0.5) * 0.5,
+      scale: 0.9 + random() * 0.22,
+      shirt: shirts[Math.floor(random() * shirts.length)],
+      head: skins[Math.floor(random() * skins.length)]
+    });
+  };
 
   for (const sign of [-1, 1]) {
+    /* Stands along the touchlines. */
     for (let tier = 0; tier < tiers; tier += 1) {
-      const z = sign * (39.6 + tier * 4.1);
-      const y = 1.75 + tier * 1.95 + 0.3;
-      for (let x = -53; x <= 53; x += step) {
-        seats.push({
-          x: x + (Math.random() - 0.5) * 0.3,
-          y,
-          z: z + (Math.random() - 0.5) * 0.8,
-          colour: new THREE.Color(CROWD_COLOURS[Math.floor(Math.random() * CROWD_COLOURS.length)]),
-          phase: Math.random() * Math.PI * 2
-        });
+      for (let row = 0; row < rows; row += 1) {
+        const offset = (row - (rows - 1) / 2) * rowGap;
+        const z = sign * (TOUCHLINE_START + tier * TIER_STEP + offset);
+        const baseY = 2.32 + tier * TIER_RISE + (offset + 1.6) * 0.12;
+        let column = 0;
+        for (let x = -56; x <= 56; x += step) {
+          column += 1;
+          if (column % 19 === 0) continue; // stairway aisle
+          if (random() < 0.045) continue; // the odd empty seat
+          push(x, baseY, z, sign > 0 ? Math.PI : 0);
+        }
       }
     }
+
+    /* Stands behind the goals. */
     for (let tier = 0; tier < tiers; tier += 1) {
-      const x = sign * (60.5 + tier * 4.1);
-      const y = 1.75 + tier * 1.95 + 0.3;
-      for (let z = -31; z <= 31; z += step) {
-        seats.push({
-          x: x + (Math.random() - 0.5) * 0.8,
-          y,
-          z: z + (Math.random() - 0.5) * 0.3,
-          colour: new THREE.Color(CROWD_COLOURS[Math.floor(Math.random() * CROWD_COLOURS.length)]),
-          phase: Math.random() * Math.PI * 2
-        });
+      for (let row = 0; row < rows; row += 1) {
+        const offset = (row - (rows - 1) / 2) * rowGap;
+        const x = sign * (GOAL_END_START + tier * TIER_STEP + offset);
+        const baseY = 2.32 + tier * TIER_RISE + (offset + 1.6) * 0.12;
+        let column = 0;
+        for (let z = -35; z <= 35; z += step) {
+          column += 1;
+          if (column % 19 === 0) continue;
+          if (random() < 0.045) continue;
+          push(x, baseY, z, sign > 0 ? -Math.PI / 2 : Math.PI / 2);
+        }
       }
     }
   }
-  return seats;
+
+  return fans;
 }
 
 function Crowd({ quality }: { quality: 'high' | 'balanced' }) {
-  const meshRef = useRef<THREE.InstancedMesh>(null);
-  const seats = useMemo(() => buildSeats(quality), [quality]);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const frame = useRef(0);
+  const fans = useMemo(() => buildFans(quality), [quality]);
+  const bodyRef = useRef<THREE.InstancedMesh>(null);
+  const headRef = useRef<THREE.InstancedMesh>(null);
 
-  const geometry = useMemo(() => new THREE.SphereGeometry(0.27, 6, 5), []);
-  const material = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 }), []);
+  const parts = useMemo(
+    () => ({
+      body: new THREE.CapsuleGeometry(0.19, 0.38, 1, 6),
+      head: new THREE.SphereGeometry(0.135, 6, 5),
+      bodyMaterial: new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }),
+      headMaterial: new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0 })
+    }),
+    []
+  );
 
   useEffect(() => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    seats.forEach((seat, index) => {
-      dummy.position.set(seat.x, seat.y, seat.z);
-      dummy.rotation.set(0, Math.random() * Math.PI, 0);
-      dummy.scale.set(1, 1.15, 1);
+    const dummy = new THREE.Object3D();
+    const body = bodyRef.current;
+    const head = headRef.current;
+    fans.forEach((fan, index) => {
+      dummy.position.set(fan.x, fan.y + 0.42 * fan.scale, fan.z);
+      dummy.rotation.set(0, fan.yaw, 0);
+      dummy.scale.set(fan.scale, fan.scale, fan.scale);
       dummy.updateMatrix();
-      mesh.setMatrixAt(index, dummy.matrix);
-      mesh.setColorAt(index, seat.colour);
+      if (body) {
+        body.setMatrixAt(index, dummy.matrix);
+        body.setColorAt(index, fan.shirt);
+      }
+
+      dummy.position.set(fan.x, fan.y + 0.95 * fan.scale, fan.z);
+      dummy.updateMatrix();
+      if (head) {
+        head.setMatrixAt(index, dummy.matrix);
+        head.setColorAt(index, fan.head);
+      }
     });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [seats, dummy]);
-
-  useFrame((state) => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    const time = state.clock.elapsedTime;
-    // Bob a slice of the crowd per frame: the stand still reads as alive while
-    // the instance-matrix upload stays cheap on modest hardware.
-    frame.current += 1;
-    const stride = 3;
-    for (let index = frame.current % stride; index < seats.length; index += stride) {
-      const seat = seats[index];
-      const bounce = 1 + Math.sin(time * 2.4 + seat.phase) * 0.07;
-      dummy.position.set(seat.x, seat.y + (bounce - 1) * 0.3, seat.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, bounce, 1);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(index, dummy.matrix);
+    for (const mesh of [body, head]) {
+      if (!mesh) continue;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
     }
-    mesh.instanceMatrix.needsUpdate = true;
-  });
+  }, [fans]);
 
-  return <instancedMesh ref={meshRef} args={[geometry, material, seats.length]} frustumCulled={false} />;
+  useEffect(
+    () => () => {
+      parts.body.dispose();
+      parts.head.dispose();
+      parts.bodyMaterial.dispose();
+      parts.headMaterial.dispose();
+    },
+    [parts]
+  );
+
+  const count = Math.max(1, fans.length);
+
+  return (
+    <group>
+      <instancedMesh
+        ref={bodyRef}
+        args={[parts.body, parts.bodyMaterial, count]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={headRef}
+        args={[parts.head, parts.headMaterial, count]}
+        frustumCulled={false}
+      />
+    </group>
+  );
+}
+
+/* ───────────────────────────── stands ───────────────────────────── */
+
+const BOARD_ADS = [
+  { label: 'WORLD CUP 2026', accent: '#ffd166' },
+  { label: 'UNITED 2026', accent: '#5cc8ff' },
+  { label: 'MATCHDAY', accent: '#2ee08a' }
+];
+
+function boardTexture(label: string, accent: string): THREE.CanvasTexture {
+  const texture = canvasTexture(512, 128, (ctx, width, height) => {
+    const background = ctx.createLinearGradient(0, 0, 0, height);
+    background.addColorStop(0, '#0a1526');
+    background.addColorStop(0.5, '#0d1c33');
+    background.addColorStop(1, '#060f1d');
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, width, height);
+
+    /* Accent blocks at both ends. */
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.9;
+    ctx.fillRect(0, 0, 10, height);
+    ctx.fillRect(width - 10, 0, 10, height);
+    ctx.globalAlpha = 0.16;
+    for (let x = 26; x < width - 26; x += 46) ctx.fillRect(x, 0, 2, height);
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = '#f4f8ff';
+    ctx.font = '700 54px Inter, Arial, Helvetica, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, width / 2, height / 2 - 6);
+
+    ctx.fillStyle = accent;
+    ctx.fillRect(width / 2 - 62, height - 26, 124, 4);
+
+    ctx.fillStyle = 'rgba(226,238,255,0.55)';
+    ctx.font = '600 15px Inter, Arial, Helvetica, sans-serif';
+    ctx.fillText('NORTH AMERICA', width / 2, height - 42);
+  });
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function wallTexture(): THREE.CanvasTexture {
+  const texture = canvasTexture(256, 256, (ctx, width, height) => {
+    const background = ctx.createLinearGradient(0, 0, 0, height);
+    background.addColorStop(0, '#132239');
+    background.addColorStop(1, '#0a1424');
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.strokeStyle = 'rgba(132,170,225,0.14)';
+    ctx.lineWidth = 1;
+    for (let y = 20; y < height; y += 34) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = 'rgba(4,9,17,0.55)';
+    for (let x = 6; x < width; x += 14) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+    }
+  });
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(8, 1);
+  return texture;
 }
 
 function Stands({ quality }: { quality: 'high' | 'balanced' }) {
+  const tiers = quality === 'high' ? 4 : 3;
+
+  const textures = useMemo(() => {
+    const wall = wallTexture();
+    const ads = BOARD_ADS.map((ad) => boardTexture(ad.label, ad.accent));
+    return { wall, ads };
+  }, []);
+
   const geometry = useMemo(() => {
     const lightParts: THREE.BufferGeometry[] = [];
     const darkParts: THREE.BufferGeometry[] = [];
     const roofParts: THREE.BufferGeometry[] = [];
+    const wallParts: THREE.BufferGeometry[] = [];
+    const ribbonParts: THREE.BufferGeometry[] = [];
+    const adGroups: THREE.BufferGeometry[][] = BOARD_ADS.map(() => []);
 
     const box = (
       target: THREE.BufferGeometry[],
@@ -312,190 +604,276 @@ function Stands({ quality }: { quality: 'high' | 'balanced' }) {
       y: number,
       z: number
     ) => {
-      const geometryPart = new THREE.BoxGeometry(width, height, depth);
-      geometryPart.translate(x, y, z);
-      target.push(geometryPart);
+      const part = new THREE.BoxGeometry(width, height, depth);
+      part.translate(x, y, z);
+      target.push(part);
     };
 
     for (const sign of [-1, 1]) {
-      for (let tier = 0; tier < 3; tier += 1) {
+      for (let tier = 0; tier < tiers; tier += 1) {
         const target = tier % 2 === 0 ? lightParts : darkParts;
-        box(target, 116, 2.3, 4.1, 0, 1.15 + tier * 1.95, sign * (41.4 + tier * 4.1));
-        box(target, 4.1, 2.3, 76, sign * (62.3 + tier * 4.1), 1.15 + tier * 1.95, 0);
+        box(target, 132, 2.3, TIER_STEP, 0, 1.15 + tier * TIER_RISE, sign * (TOUCHLINE_START + tier * TIER_STEP));
+        box(target, TIER_STEP, 2.3, 88, sign * (GOAL_END_START + tier * TIER_STEP), 1.15 + tier * TIER_RISE, 0);
       }
-      const roof = new THREE.BoxGeometry(124, 0.5, 22);
-      roof.rotateX(sign * 0.16);
-      roof.translate(0, 15.5, sign * 48);
+
+      /* Roof over the touchline stand. */
+      const roof = new THREE.BoxGeometry(150, 0.6, 30);
+      roof.rotateX(sign * 0.14);
+      roof.translate(0, 16.4, sign * 52.5);
       roofParts.push(roof);
 
-      const endRoof = new THREE.BoxGeometry(20, 0.5, 84);
-      endRoof.rotateZ(-sign * 0.16);
-      endRoof.translate(sign * 70, 15.5, 0);
+      /* Roof over the goal-end stand. */
+      const endRoof = new THREE.BoxGeometry(26, 0.6, 104);
+      endRoof.rotateZ(-sign * 0.14);
+      endRoof.translate(sign * 74, 16.4, 0);
       roofParts.push(endRoof);
+
+      /* Bowl wall that closes off the sky behind the top tier. */
+      box(wallParts, 156, 16, 1.2, 0, 8, sign * 56.8);
+      box(wallParts, 1.2, 16, 112, sign * 77.8, 8, 0);
+
+      /* LED ribbon under the roof edge. */
+      box(ribbonParts, 148, 0.22, 0.14, 0, 13.4, sign * 56.14);
+      box(ribbonParts, 0.14, 0.22, 92, sign * 77.14, 13.4, 0);
+    }
+
+    /* Advertising hoardings, grouped by creative. */
+    let boardIndex = 0;
+    const addBoard = (width: number, depth: number, x: number, z: number) => {
+      const board = new THREE.BoxGeometry(width, 1.1, depth);
+      board.translate(x, 0.65, z);
+      adGroups[boardIndex % BOARD_ADS.length].push(board);
+      boardIndex += 1;
+    };
+    for (const sign of [-1, 1]) {
+      for (let x = -50; x <= 50; x += 4.6) addBoard(4.4, 0.3, x, sign * 36.9);
+      for (let z = -29; z <= 29; z += 4.6) addBoard(0.3, 4.4, sign * 57.6, z);
     }
 
     return {
       light: merge(lightParts),
       dark: merge(darkParts),
-      roof: merge(roofParts)
+      roof: merge(roofParts),
+      wall: merge(wallParts),
+      ribbon: merge(ribbonParts),
+      ads: adGroups.map((group) => merge(group))
     };
-  }, []);
+  }, [tiers]);
+
+  const materials = useMemo(
+    () => ({
+      light: new THREE.MeshStandardMaterial({ color: '#243753', roughness: 0.93, metalness: 0.05 }),
+      dark: new THREE.MeshStandardMaterial({ color: '#182740', roughness: 0.95, metalness: 0.04 }),
+      roof: new THREE.MeshStandardMaterial({ color: '#0d1929', roughness: 0.72, metalness: 0.32 }),
+      wall: new THREE.MeshStandardMaterial({ map: textures.wall, roughness: 0.96, metalness: 0.02 }),
+      ribbon: new THREE.MeshBasicMaterial({ color: '#bcd8ff', toneMapped: false }),
+      ads: textures.ads.map(
+        (map) =>
+          new THREE.MeshStandardMaterial({
+            map,
+            emissive: new THREE.Color('#ffffff'),
+            emissiveMap: map,
+            emissiveIntensity: 0.85,
+            roughness: 0.55,
+            metalness: 0.05
+          })
+      )
+    }),
+    [textures]
+  );
 
   useEffect(
     () => () => {
-      geometry.light.dispose();
-      geometry.dark.dispose();
-      geometry.roof.dispose();
+      Object.values(geometry).forEach((part) => {
+        if (Array.isArray(part)) part.forEach((entry) => entry.dispose());
+        else part.dispose();
+      });
+      Object.values(materials).forEach((material) => {
+        if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
+        else material.dispose();
+      });
+      textures.wall.dispose();
+      textures.ads.forEach((map) => map.dispose());
     },
-    [geometry]
+    [geometry, materials, textures]
   );
 
   return (
     <group>
-      <mesh geometry={geometry.light}>
-        <meshStandardMaterial color="#101d31" roughness={0.95} />
-      </mesh>
-      <mesh geometry={geometry.dark}>
-        <meshStandardMaterial color="#0a1322" roughness={0.95} />
-      </mesh>
-      <mesh geometry={geometry.roof}>
-        <meshStandardMaterial color="#0b1524" roughness={0.8} metalness={0.2} />
-      </mesh>
-      <AdBoards />
-      <Crowd quality={quality} />
-    </group>
-  );
-}
-
-const BOARD_COLOURS = ['#ffd166', '#2ee08a', '#5cc8ff', '#ff6b7f', '#b39cff'];
-
-function AdBoards() {
-  const boards = useMemo(() => {
-    const groups: THREE.BufferGeometry[][] = BOARD_COLOURS.map(() => []);
-    let index = 0;
-
-    const add = (width: number, depth: number, x: number, z: number) => {
-      const board = new THREE.BoxGeometry(width, 1.1, depth);
-      board.translate(x, 0.65, z);
-      groups[index % BOARD_COLOURS.length].push(board);
-      index += 1;
-    };
-
-    for (const sign of [-1, 1]) {
-      for (let x = -50; x <= 50; x += 4.6) add(4.4, 0.3, x, sign * 36.9);
-      for (let z = -29; z <= 29; z += 4.6) add(0.3, 4.4, sign * 57.6, z);
-    }
-
-    return groups.map((group) => merge(group));
-  }, []);
-
-  useEffect(() => () => boards.forEach((board) => board.dispose()), [boards]);
-
-  return (
-    <group>
-      {boards.map((geometry, index) => (
-        <mesh key={BOARD_COLOURS[index]} geometry={geometry}>
-          <meshStandardMaterial
-            color={BOARD_COLOURS[index]}
-            emissive={BOARD_COLOURS[index]}
-            emissiveIntensity={0.42}
-            roughness={0.5}
-          />
-        </mesh>
+      <mesh geometry={geometry.light} material={materials.light} />
+      <mesh geometry={geometry.dark} material={materials.dark} />
+      <mesh geometry={geometry.roof} material={materials.roof} />
+      <mesh geometry={geometry.wall} material={materials.wall} />
+      <mesh geometry={geometry.ribbon} material={materials.ribbon} />
+      {geometry.ads.map((part, index) => (
+        <mesh key={BOARD_ADS[index].label} geometry={part} material={materials.ads[index]} />
       ))}
+      <Crowd quality={quality} />
     </group>
   );
 }
 
 /* ───────────────────────────── floodlights & sky ───────────────────────────── */
 
+function glowTexture(): THREE.CanvasTexture {
+  return canvasTexture(128, 128, (ctx, width, height) => {
+    const gradient = ctx.createRadialGradient(width / 2, height / 2, 2, width / 2, height / 2, width / 2);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.95)');
+    gradient.addColorStop(0.24, 'rgba(214,234,255,0.55)');
+    gradient.addColorStop(0.6, 'rgba(150,196,255,0.14)');
+    gradient.addColorStop(1, 'rgba(110,160,255,0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, height);
+  });
+}
+
 function Floodlights() {
+  const glow = useMemo(() => glowTexture(), []);
   const parts = useMemo(() => {
     const poles: THREE.BufferGeometry[] = [];
     const heads: THREE.BufferGeometry[] = [];
     const lamps: THREE.BufferGeometry[] = [];
-    const glows: THREE.BufferGeometry[] = [];
 
     for (const xSign of [-1, 1]) {
       for (const zSign of [-1, 1]) {
-        const x = xSign * 70;
-        const z = zSign * 48;
+        const x = xSign * 84;
+        const z = zSign * 60;
 
-        const pole = new THREE.CylinderGeometry(0.35, 0.55, 28, 8);
-        pole.translate(x, 14, z);
+        const pole = new THREE.CylinderGeometry(0.42, 0.72, 34, 8);
+        pole.translate(x, 17, z);
         poles.push(pole);
 
-        const head = new THREE.BoxGeometry(5.2, 0.6, 1.6);
-        head.translate(x, 28.6, z);
+        const head = new THREE.BoxGeometry(6.4, 0.7, 1.9);
+        head.translate(x, 34.6, z);
         heads.push(head);
 
-        for (const offset of [-1.9, -0.95, 0, 0.95, 1.9]) {
-          const lamp = new THREE.BoxGeometry(0.75, 0.42, 0.18);
-          lamp.translate(x + offset, 28.5, z + 0.6);
+        for (const offset of [-2.4, -1.2, 0, 1.2, 2.4]) {
+          const lamp = new THREE.BoxGeometry(0.95, 0.5, 0.2);
+          lamp.translate(x + offset, 34.5, z + 0.7);
           lamps.push(lamp);
         }
-
-        const glow = new THREE.CircleGeometry(5.5, 24);
-        glow.rotateX(-Math.PI / 2);
-        glow.translate(x, 29.4, z);
-        glows.push(glow);
       }
     }
 
-    return { poles: merge(poles), heads: merge(heads), lamps: merge(lamps), glows: merge(glows) };
+    return { poles: merge(poles), heads: merge(heads), lamps: merge(lamps) };
   }, []);
 
   useEffect(
     () => () => {
       Object.values(parts).forEach((part) => part.dispose());
+      glow.dispose();
     },
-    [parts]
+    [parts, glow]
   );
 
   return (
     <group>
       <mesh geometry={parts.poles}>
-        <meshStandardMaterial color="#1b2a40" roughness={0.6} metalness={0.5} />
+        <meshStandardMaterial color="#24344c" roughness={0.62} metalness={0.45} />
       </mesh>
       <mesh geometry={parts.heads}>
-        <meshStandardMaterial color="#16243a" roughness={0.5} metalness={0.4} />
+        <meshStandardMaterial color="#1b2a41" roughness={0.5} metalness={0.4} />
       </mesh>
       <mesh geometry={parts.lamps}>
-        <meshStandardMaterial
-          color="#ffffff"
-          emissive="#fff6d8"
-          emissiveIntensity={2.4}
-          toneMapped={false}
-        />
+        <meshStandardMaterial color="#ffffff" emissive="#fff6d8" emissiveIntensity={3} toneMapped={false} />
       </mesh>
-      <mesh geometry={parts.glows}>
-        <meshBasicMaterial color="#cfe4ff" transparent opacity={0.07} depthWrite={false} />
-      </mesh>
+      {[-1, 1].map((xSign) =>
+        [-1, 1].map((zSign) => (
+          <sprite
+            key={`${xSign}-${zSign}`}
+            position={[xSign * 84, 34.5, zSign * 60]}
+            scale={[19, 19, 1]}
+          >
+            <spriteMaterial
+              map={glow}
+              color="#dce9ff"
+              transparent
+              opacity={0.5}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+              toneMapped={false}
+            />
+          </sprite>
+        ))
+      )}
     </group>
   );
 }
 
-function NightSky() {
-  const stars = useMemo(() => {
-    const positions = new Float32Array(900 * 3);
-    for (let i = 0; i < 900; i += 1) {
-      const radius = 260 + Math.random() * 90;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.random() * Math.PI * 0.42;
-      positions[i * 3] = Math.cos(theta) * Math.sin(phi) * radius;
-      positions[i * 3 + 1] = Math.cos(phi) * radius + 20;
-      positions[i * 3 + 2] = Math.sin(theta) * Math.sin(phi) * radius;
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    return geometry;
-  }, []);
-  useEffect(() => () => stars.dispose(), [stars]);
+function Sky() {
+  const texture = useMemo(
+    () =>
+      canvasTexture(1024, 512, (ctx, width, height) => {
+        const random = seeded(0x7a11e);
+        const sky = ctx.createLinearGradient(0, 0, 0, height);
+        sky.addColorStop(0, '#01040a');
+        sky.addColorStop(0.32, '#050d1a');
+        sky.addColorStop(0.56, '#0a1728');
+        sky.addColorStop(0.72, '#122539');
+        sky.addColorStop(0.82, '#1a3248');
+        sky.addColorStop(0.9, '#0c1826');
+        sky.addColorStop(1, '#04080f');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, width, height);
+
+        /* Faint city haze just above the horizon. */
+        const haze = ctx.createRadialGradient(
+          width * 0.52,
+          height * 0.83,
+          10,
+          width * 0.52,
+          height * 0.83,
+          width * 0.5
+        );
+        haze.addColorStop(0, 'rgba(120,170,220,0.14)');
+        haze.addColorStop(0.5, 'rgba(70,120,180,0.05)');
+        haze.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = haze;
+        ctx.fillRect(0, 0, width, height);
+
+        /* Stars fade out towards the horizon so the dome has depth. */
+        for (let star = 0; star < 620; star += 1) {
+          const x = random() * width;
+          const y = random() * height * 0.62;
+          const fade = 1 - y / (height * 0.62);
+          const size = 0.7 + random() * 1.5;
+          ctx.fillStyle = `rgba(${198 + Math.floor(random() * 40)},220,255,${
+            (0.18 + random() * 0.6) * fade
+          })`;
+          ctx.fillRect(x, y, size, size);
+        }
+
+        /* A soft moon. */
+        const moonX = width * 0.76;
+        const moonY = height * 0.16;
+        const moonGlow = ctx.createRadialGradient(moonX, moonY, 2, moonX, moonY, 46);
+        moonGlow.addColorStop(0, 'rgba(232,242,255,0.9)');
+        moonGlow.addColorStop(0.22, 'rgba(214,232,255,0.5)');
+        moonGlow.addColorStop(0.55, 'rgba(160,196,255,0.1)');
+        moonGlow.addColorStop(1, 'rgba(120,160,255,0)');
+        ctx.fillStyle = moonGlow;
+        ctx.fillRect(moonX - 50, moonY - 50, 100, 100);
+        ctx.fillStyle = '#eef5ff';
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, 11, 0, Math.PI * 2);
+        ctx.fill();
+      }),
+    []
+  );
+
+  useEffect(() => () => texture.dispose(), [texture]);
 
   return (
-    <points geometry={stars}>
-      <pointsMaterial color="#9dc4ff" size={1.1} sizeAttenuation transparent opacity={0.75} />
-    </points>
+    <mesh renderOrder={-5}>
+      <sphereGeometry args={[460, 32, 18]} />
+      <meshBasicMaterial
+        map={texture}
+        side={THREE.BackSide}
+        depthWrite={false}
+        fog={false}
+        toneMapped={false}
+      />
+    </mesh>
   );
 }
 
@@ -506,7 +884,7 @@ export function Stadium({ quality }: { quality: 'high' | 'balanced' }) {
       <Goals />
       <Stands quality={quality} />
       <Floodlights />
-      <NightSky />
+      <Sky />
     </group>
   );
 }

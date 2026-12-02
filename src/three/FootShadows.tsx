@@ -9,10 +9,11 @@ function shadowTexture(): THREE.CanvasTexture {
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const gradient = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    gradient.addColorStop(0, 'rgba(2, 8, 14, 0.62)');
-    gradient.addColorStop(0.55, 'rgba(2, 8, 14, 0.32)');
-    gradient.addColorStop(1, 'rgba(2, 8, 14, 0)');
+    const gradient = ctx.createRadialGradient(64, 64, 3, 64, 64, 62);
+    gradient.addColorStop(0, 'rgba(1, 6, 11, 0.78)');
+    gradient.addColorStop(0.45, 'rgba(1, 6, 11, 0.44)');
+    gradient.addColorStop(0.78, 'rgba(1, 6, 11, 0.12)');
+    gradient.addColorStop(1, 'rgba(1, 6, 11, 0)');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 128, 128);
   }
@@ -29,7 +30,7 @@ export function FootShadows({ sim }: { sim: MatchSimulation }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const texture = useMemo(() => shadowTexture(), []);
   const geometry = useMemo(() => {
-    const plane = new THREE.PlaneGeometry(1.5, 1.5);
+    const plane = new THREE.PlaneGeometry(1.85, 1.85);
     plane.rotateX(-Math.PI / 2);
     return plane;
   }, []);
@@ -38,7 +39,7 @@ export function FootShadows({ sim }: { sim: MatchSimulation }) {
       new THREE.MeshBasicMaterial({
         map: texture,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.95,
         depthWrite: false
       }),
     [texture]

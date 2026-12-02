@@ -44,6 +44,8 @@ export interface KitBase {
 
 export interface KitColors extends KitBase {
   outline: string;
+  /** The goalkeeper's own kit, kept distinct from the outfield colours. */
+  keeper: KitBase;
 }
 
 export interface Team {
@@ -56,6 +58,8 @@ export interface Team {
   overall: number;
   flag: { pattern: FlagPattern; colors: string[] };
   kit: KitBase;
+  /** Goalkeeper kit for this nation. */
+  keeper: KitBase;
 }
 
 export type CardKind = 'yellow' | 'red';

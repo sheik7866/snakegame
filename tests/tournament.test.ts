@@ -560,6 +560,102 @@ check(
   'banned players are marked and parked off the pitch'
 );
 
+console.log('\nIn-match substitutions');
+const subGame = new MatchSimulation({
+  home: getTeam('BRA'),
+  away: getTeam('ARG'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+const subBench = subGame.bench('home');
+const starters = subGame.players.filter((p) => p.side === 'home').map((p) => p.number);
+check(
+  subBench.length === 15 && subBench.every((p) => !starters.includes(p.number)),
+  'the bench is the 15 squad players outside the starting XI'
+);
+const benchForward = subBench.find((p) => p.role === 'FWD')!;
+const starterForward = subGame.players.find(
+  (p) => p.side === 'home' && p.role === 'FWD' && !p.isGK
+)!;
+const starterName = starterForward.name;
+const subRecord = subGame.substitute('home', starterForward.number, benchForward.number);
+check(
+  subRecord !== null &&
+    starterForward.number === benchForward.number &&
+    starterForward.name === benchForward.name,
+  'a bench player comes on in the same shirt slot'
+);
+check(subRecord?.outName === starterName, 'the substitution records who went off');
+check(
+  subGame.bench('home').every((p) => p.number !== benchForward.number) &&
+    subGame.bench('home').every((p) => p.number !== starterForward.number),
+  'used players leave the bench'
+);
+check(
+  subRecord !== null &&
+    subGame.substitute('home', starterForward.number, subRecord.outNumber) === null,
+  'a substituted player cannot come back on'
+);
+check(
+  subGame.substitutions.length === 1 && subGame.squadVersion === 1,
+  'the change is stored once'
+);
+
+const gkGame = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+const gkOnPitch = gkGame.players.find((p) => p.side === 'home' && p.isGK)!;
+const gkOnBench = gkGame.bench('home').find((p) => p.role === 'GK')!;
+const outfielderOnBench = gkGame.bench('home').find((p) => p.role !== 'GK')!;
+const outfielderOnPitch = gkGame.players.find((p) => p.side === 'home' && !p.isGK)!;
+check(
+  gkGame.substitute('home', gkOnPitch.number, outfielderOnBench.number) === null,
+  'an outfielder cannot replace the goalkeeper'
+);
+check(
+  gkGame.substitute('home', outfielderOnPitch.number, gkOnBench.number) === null,
+  'a goalkeeper cannot replace an outfielder'
+);
+check(
+  gkGame.substitute('home', gkOnPitch.number, gkOnBench.number) !== null,
+  'a goalkeeper can replace the goalkeeper'
+);
+
+const limitGame = new MatchSimulation({
+  home: getTeam('BEL'),
+  away: getTeam('SUI'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+for (let i = 0; i < 5; i += 1) {
+  const out = limitGame.players.find((p) => p.side === 'away' && !p.isGK)!;
+  const incoming = limitGame.bench('away').find((p) => p.role !== 'GK')!;
+  check(Boolean(limitGame.substitute('away', out.number, incoming.number)), `change ${i + 1} is allowed`);
+}
+const sixthOut = limitGame.players.find((p) => p.side === 'away' && !p.isGK)!;
+const sixthIn = limitGame.bench('away').find((p) => p.role !== 'GK');
+check(limitGame.subsLeft('away') === 0, 'all five changes are used');
+check(
+  sixthIn !== undefined && limitGame.substitute('away', sixthOut.number, sixthIn.number) === null,
+  'a sixth substitution is refused'
+);
+
+const redSubGame = new MatchSimulation({
+  home: getTeam('FRA'),
+  away: getTeam('ARG'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+const dismissed = redSubGame.players.find((p) => p.side === 'home' && !p.isGK)!;
+redSubGame.issueCard(dismissed, 'red', 'Serious foul play');
+check(
+  redSubGame.substitute('home', dismissed.number, redSubGame.bench('home')[0].number) === null,
+  'a sent-off player cannot be replaced'
+);
+
 /* A mistimed tackle is booked as well as punished with the free kick. */
 const cardFoulGame = new MatchSimulation({
   home: getTeam('ESP'),

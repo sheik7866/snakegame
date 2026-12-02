@@ -14,6 +14,7 @@ interface CareerScreenProps {
   state: CareerState;
   onPlay: () => void;
   onSimulateRound: () => void;
+  onManageSquad: () => void;
   onNextSeason: () => void;
   onAbandon: () => void;
   onExit: () => void;
@@ -23,6 +24,7 @@ export function CareerScreen({
   state,
   onPlay,
   onSimulateRound,
+  onManageSquad,
   onNextSeason,
   onAbandon,
   onExit
@@ -101,6 +103,9 @@ export function CareerScreen({
                 </button>
                 <button type="button" className="btn btn-ghost" onClick={onSimulateRound}>
                   Simulate round
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={onManageSquad}>
+                  Manage squad
                 </button>
               </div>
             </div>

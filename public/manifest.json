@@ -1,14 +1,17 @@
 {
-  "name": "World Cup 2026 — 3D Football Career",
+  "name": "World Cup 2026 \u2014 3D Football Career",
   "short_name": "WC26",
   "description": "A playable 3D international football career game with all 48 qualified nations.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "any",
+  "orientation": "landscape",
   "background_color": "#050a14",
   "theme_color": "#050a14",
-  "categories": ["games", "sports"],
+  "categories": [
+    "games",
+    "sports"
+  ],
   "icons": [
     {
       "src": "./icon.svg",

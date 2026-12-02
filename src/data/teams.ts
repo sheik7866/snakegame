@@ -152,6 +152,75 @@ const TEAM_KITS: Record<string, KitBase> = {
   PAN: { shirt: '#d21034', trim: '#ffffff', accent: '#005293', shorts: '#005293', socks: '#d21034', pattern: 'solid' }
 };
 
+/**
+ * Goalkeeper kits for all 48 sides. Keepers traditionally wear a colour that
+ * belongs to the nation but is never the outfield shirt — yellow, green, black
+ * or pale grey usually — so the last line reads at a glance. A few use the
+ * nation's pattern (Mexico stripes, Argentina's sash, Croatia's hoops) to stay
+ * identifiable on a phone-sized pitch.
+ */
+const KEEPER_KITS: Record<string, KitBase> = {
+  MEX: { shirt: '#f2a007', trim: '#0b1f14', accent: '#101827', shorts: '#101827', socks: '#f2a007', pattern: 'stripes' },
+  RSA: { shirt: '#0b6b4f', trim: '#ffb612', accent: '#ffb612', shorts: '#0b6b4f', socks: '#ffb612', pattern: 'solid' },
+  KOR: { shirt: '#f5c518', trim: '#101827', accent: '#101827', shorts: '#101827', socks: '#f5c518', pattern: 'solid' },
+  CZE: { shirt: '#cfd9e3', trim: '#d7141a', accent: '#d7141a', shorts: '#1b2a3a', socks: '#cfd9e3', pattern: 'solid' },
+
+  CAN: { shirt: '#f1e4c3', trim: '#d80621', accent: '#d80621', shorts: '#101827', socks: '#f1e4c3', pattern: 'solid' },
+  BIH: { shirt: '#f2c230', trim: '#002f6c', accent: '#002f6c', shorts: '#101827', socks: '#f2c230', pattern: 'solid' },
+  QAT: { shirt: '#f4f6f8', trim: '#8a1538', accent: '#8a1538', shorts: '#8a1538', socks: '#f4f6f8', pattern: 'solid' },
+  SUI: { shirt: '#f5d033', trim: '#d52b1e', accent: '#d52b1e', shorts: '#101827', socks: '#f5d033', pattern: 'solid' },
+
+  BRA: { shirt: '#0f3d3e', trim: '#ffdf00', accent: '#ffdf00', shorts: '#0f3d3e', socks: '#0f3d3e', pattern: 'solid' },
+  MAR: { shirt: '#ffd166', trim: '#006233', accent: '#006233', shorts: '#101827', socks: '#ffd166', pattern: 'solid' },
+  HAI: { shirt: '#d1495b', trim: '#00209f', accent: '#00209f', shorts: '#00209f', socks: '#d1495b', pattern: 'solid' },
+  SCO: { shirt: '#c7e59b', trim: '#0b2a5b', accent: '#0b2a5b', shorts: '#101827', socks: '#c7e59b', pattern: 'hoops' },
+
+  USA: { shirt: '#101827', trim: '#b22234', accent: '#b22234', shorts: '#101827', socks: '#101827', pattern: 'solid' },
+  PAR: { shirt: '#9ad0ea', trim: '#d52b1e', accent: '#0038a8', shorts: '#0038a8', socks: '#9ad0ea', pattern: 'solid' },
+  AUS: { shirt: '#123c34', trim: '#ffcd00', accent: '#ffcd00', shorts: '#123c34', socks: '#123c34', pattern: 'solid' },
+  TUR: { shirt: '#f4f6f8', trim: '#e30a17', accent: '#e30a17', shorts: '#101827', socks: '#f4f6f8', pattern: 'solid' },
+
+  GER: { shirt: '#1b4332', trim: '#ffce00', accent: '#ffce00', shorts: '#1b4332', socks: '#1b4332', pattern: 'solid' },
+  ECU: { shirt: '#116149', trim: '#ffdd00', accent: '#ffdd00', shorts: '#101827', socks: '#116149', pattern: 'solid' },
+  CIV: { shirt: '#1b263b', trim: '#f77f00', accent: '#f77f00', shorts: '#1b263b', socks: '#1b263b', pattern: 'solid' },
+  CUW: { shirt: '#f4d35e', trim: '#002b7f', accent: '#002b7f', shorts: '#101827', socks: '#f4d35e', pattern: 'solid' },
+
+  NED: { shirt: '#1d3557', trim: '#f36c21', accent: '#f36c21', shorts: '#1d3557', socks: '#1d3557', pattern: 'solid' },
+  JPN: { shirt: '#ffd166', trim: '#1b2a6b', accent: '#1b2a6b', shorts: '#101827', socks: '#ffd166', pattern: 'solid' },
+  SWE: { shirt: '#141b2d', trim: '#fecc00', accent: '#fecc00', shorts: '#141b2d', socks: '#141b2d', pattern: 'solid' },
+  TUN: { shirt: '#c7f9cc', trim: '#e70013', accent: '#e70013', shorts: '#101827', socks: '#c7f9cc', pattern: 'solid' },
+
+  BEL: { shirt: '#f4d35e', trim: '#111111', accent: '#111111', shorts: '#111111', socks: '#f4d35e', pattern: 'checker' },
+  EGY: { shirt: '#d8f3dc', trim: '#ce1126', accent: '#ce1126', shorts: '#101827', socks: '#d8f3dc', pattern: 'solid' },
+  IRN: { shirt: '#1f6f43', trim: '#da0000', accent: '#da0000', shorts: '#1f6f43', socks: '#1f6f43', pattern: 'solid' },
+  NZL: { shirt: '#101827', trim: '#cc142b', accent: '#cc142b', shorts: '#101827', socks: '#101827', pattern: 'solid' },
+
+  ESP: { shirt: '#9bd18a', trim: '#c60b1e', accent: '#c60b1e', shorts: '#101827', socks: '#9bd18a', pattern: 'solid' },
+  URU: { shirt: '#111827', trim: '#74acdf', accent: '#74acdf', shorts: '#111827', socks: '#111827', pattern: 'solid' },
+  KSA: { shirt: '#f2c94c', trim: '#006c35', accent: '#006c35', shorts: '#101827', socks: '#f2c94c', pattern: 'solid' },
+  CPV: { shirt: '#f4a261', trim: '#003893', accent: '#003893', shorts: '#101827', socks: '#f4a261', pattern: 'solid' },
+
+  FRA: { shirt: '#d9e2ec', trim: '#ef4135', accent: '#ef4135', shorts: '#101827', socks: '#d9e2ec', pattern: 'solid' },
+  SEN: { shirt: '#f2c94c', trim: '#00853f', accent: '#00853f', shorts: '#101827', socks: '#f2c94c', pattern: 'sash' },
+  NOR: { shirt: '#cfe8ff', trim: '#ba0c2f', accent: '#ba0c2f', shorts: '#101827', socks: '#cfe8ff', pattern: 'solid' },
+  IRQ: { shirt: '#f4d35e', trim: '#006c35', accent: '#006c35', shorts: '#006c35', socks: '#f4d35e', pattern: 'solid' },
+
+  ARG: { shirt: '#6a2c70', trim: '#f2c230', accent: '#f2c230', shorts: '#101827', socks: '#6a2c70', pattern: 'sash' },
+  ALG: { shirt: '#116149', trim: '#ffffff', accent: '#ffffff', shorts: '#116149', socks: '#116149', pattern: 'solid' },
+  AUT: { shirt: '#f2c230', trim: '#ed2939', accent: '#ed2939', shorts: '#111827', socks: '#f2c230', pattern: 'solid' },
+  JOR: { shirt: '#111827', trim: '#ce1126', accent: '#ce1126', shorts: '#111827', socks: '#111827', pattern: 'solid' },
+
+  POR: { shirt: '#79d2b4', trim: '#006233', accent: '#006233', shorts: '#101827', socks: '#79d2b4', pattern: 'solid' },
+  COL: { shirt: '#0f5132', trim: '#fcd116', accent: '#fcd116', shorts: '#0f5132', socks: '#0f5132', pattern: 'solid' },
+  UZB: { shirt: '#116149', trim: '#0099b5', accent: '#0099b5', shorts: '#116149', socks: '#116149', pattern: 'solid' },
+  COD: { shirt: '#f4d35e', trim: '#ce1021', accent: '#ce1021', shorts: '#101827', socks: '#f4d35e', pattern: 'solid' },
+
+  ENG: { shirt: '#e9c46a', trim: '#1b2a4a', accent: '#1b2a4a', shorts: '#1b2a4a', socks: '#e9c46a', pattern: 'solid' },
+  CRO: { shirt: '#f2c94c', trim: '#171796', accent: '#171796', shorts: '#101827', socks: '#f2c94c', pattern: 'hoops' },
+  GHA: { shirt: '#b5172b', trim: '#fcd116', accent: '#fcd116', shorts: '#101827', socks: '#b5172b', pattern: 'solid' },
+  PAN: { shirt: '#111827', trim: '#d21034', accent: '#d21034', shorts: '#111827', socks: '#111827', pattern: 'solid' }
+};
+
 export const TEAMS: Team[] = RAW.map(
   ([code, name, group, confederation, attack, midfield, defence, goalkeeper, pattern, c1, c2, c3]) => ({
     id: code,
@@ -162,7 +231,15 @@ export const TEAMS: Team[] = RAW.map(
     ratings: { attack, midfield, defence, goalkeeper },
     overall: Math.round((attack + midfield + defence + goalkeeper) / 4),
     flag: { pattern, colors: [c1, c2, c3] },
-    kit: TEAM_KITS[code] ?? { shirt: c1, trim: c2, shorts: c3, socks: c1 }
+    kit: TEAM_KITS[code] ?? { shirt: c1, trim: c2, shorts: c3, socks: c1 },
+    keeper:
+      KEEPER_KITS[code] ?? {
+        shirt: '#101827',
+        trim: c2,
+        shorts: '#101827',
+        socks: '#101827',
+        pattern: 'solid'
+      }
   })
 );
 
@@ -190,13 +267,29 @@ function luminance(hex: string): number {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }
 
+/** Fallback keeper colours, used only when a nation's keeper shirt is too close to an outfield shirt. */
+const KEEPER_FALLBACKS = ['#101827', '#e8eef2', '#f2c230', '#1f7a4d', '#7b2d8e', '#c1121f'];
+
+/**
+ * Keep the goalkeeper readable at match distance: their shirt has to differ in
+ * tone from both outfield shirts, and the away keeper also from the home
+ * keeper, or the last line blurs into the outfield on a phone screen.
+ */
+function separateKeeper(kit: KitBase, avoid: string[]): KitBase {
+  const clash = (hex: string) => avoid.some((other) => Math.abs(luminance(hex) - luminance(other)) < 0.16);
+  if (!clash(kit.shirt)) return kit;
+  const shirt = KEEPER_FALLBACKS.find((candidate) => !clash(candidate)) ?? kit.shirt;
+  return { ...kit, shirt, pattern: 'solid' };
+}
+
 /**
  * Resolve both sides' kits, switching the away side to its change colours when
- * the two shirts would be hard to tell apart on a small screen.
+ * the two shirts would be hard to tell apart on a small screen, then give each
+ * side a keeper kit that stands apart from both outfields.
  */
 export function resolveKits(home: Team, away: Team): { home: KitColors; away: KitColors } {
-  const homeKit: KitColors = { ...home.kit, outline: '#0a1220' };
-  let awayKit: KitColors = { ...away.kit, outline: '#0a1220' };
+  const homeKit: KitBase = { ...home.kit };
+  let awayKit: KitBase = { ...away.kit };
 
   const tooClose = Math.abs(luminance(homeKit.shirt) - luminance(awayKit.shirt)) < 0.16;
 
@@ -209,10 +302,15 @@ export function resolveKits(home: Team, away: Team): { home: KitColors; away: Ki
       shorts: light ? '#101827' : '#f2f6fb',
       socks: light ? '#101827' : '#f2f6fb',
       pattern: 'solid',
-      accent: light ? '#f2f6fb' : '#101827',
-      outline: '#0a1220'
+      accent: light ? '#f2f6fb' : '#101827'
     };
   }
 
-  return { home: homeKit, away: awayKit };
+  const homeKeeper = separateKeeper(home.keeper, [homeKit.shirt, awayKit.shirt]);
+  const awayKeeper = separateKeeper(away.keeper, [homeKit.shirt, awayKit.shirt, homeKeeper.shirt]);
+
+  return {
+    home: { ...homeKit, outline: '#0a1220', keeper: homeKeeper },
+    away: { ...awayKit, outline: '#0a1220', keeper: awayKeeper }
+  };
 }

@@ -1,4 +1,4 @@
-import { startingEleven } from '../../data/squads';
+import { lineupFromNumbers, squadFor, type SquadPlayer } from '../../data/squads';
 import type { MatchGoal, MatchResult, Side, Team } from '../../types';
 
 /**
@@ -18,6 +18,16 @@ export type Action = 'pass' | 'shoot' | 'tackle';
 export type SimEventType = 'kick' | 'pass' | 'goal' | 'save' | 'whistle' | 'tackle' | 'card';
 export type RestartKind = 'throw' | 'corner' | 'goalkick' | 'freekick' | 'penalty';
 export type CardType = 'yellow' | 'red';
+
+/** A permanent change of shirt during the match, kept for the pause panel. */
+export interface Substitution {
+  side: Side;
+  minute: number;
+  outNumber: number;
+  outName: string;
+  inNumber: number;
+  inName: string;
+}
 
 /** A booking, kept in order so the HUD can flash it and the stats can total it. */
 export interface SimCard {
@@ -41,6 +51,9 @@ export const FIELD = {
   centreCircle: 9.15,
   ballRadius: 0.22
 };
+
+/** Five changes per side, as at the 2026 World Cup. */
+export const MAX_SUBSTITUTIONS = 5;
 
 export interface Vec2 {
   x: number;
@@ -121,6 +134,9 @@ export interface SimOptions {
   /** Career bans: this many outfield players start off the pitch. */
   homeSuspended?: number;
   awaySuspended?: number;
+  /** Shirt numbers of the saved starting XI for each side. */
+  homeLineup?: number[];
+  awayLineup?: number[];
   onFinish?: (result: MatchResult) => void;
 }
 
@@ -223,12 +239,23 @@ export class MatchSimulation {
   readonly cards: SimCard[] = [];
   /** Every goal, oldest first, credited to the player who put it in. */
   readonly goals: MatchGoal[] = [];
+  /** Every substitution made, oldest first. */
+  readonly substitutions: Substitution[] = [];
+  /** Bumped when a shirt changes hands so the scene rebuilds that player's look. */
+  squadVersion = 0;
   private readonly cardQueue: SimCard[] = [];
   private readonly cardTally: Record<Side, { yellow: number; red: number }> = {
     home: { yellow: 0, red: 0 },
     away: { yellow: 0, red: 0 }
   };
   private nearestRank: Record<Side, number[]> = { home: [], away: [] };
+  private readonly squadPlayers: Record<Side, SquadPlayer[]>;
+  /** Shirt numbers already used, so nobody who has played can come back on. */
+  private readonly usedNumbers: Record<Side, Set<number>> = {
+    home: new Set<number>(),
+    away: new Set<number>()
+  };
+  private readonly subsUsed: Record<Side, number> = { home: 0, away: 0 };
 
   constructor(options: SimOptions) {
     this.home = options.home;
@@ -238,11 +265,19 @@ export class MatchSimulation {
     this.halfSeconds = options.halfSeconds ?? 120;
     this.onFinish = options.onFinish;
 
+    this.squadPlayers = {
+      home: squadFor(this.home.id),
+      away: squadFor(this.away.id)
+    };
+
     let id = 0;
     const elevens = {
-      home: startingEleven(this.home.id),
-      away: startingEleven(this.away.id)
+      home: lineupFromNumbers(this.home.id, options.homeLineup),
+      away: lineupFromNumbers(this.away.id, options.awayLineup)
     };
+    for (const side of ['home', 'away'] as Side[]) {
+      elevens[side].forEach((player) => this.usedNumbers[side].add(player.number));
+    }
     for (const side of ['home', 'away'] as Side[]) {
       FORMATION.forEach((slot, index) => {
         const starter = elevens[side][index];
@@ -308,6 +343,56 @@ export class MatchSimulation {
     if (action === 'pass') this.pass(owner);
     else if (action === 'shoot') this.shoot(owner);
     else this.attemptTackle(owner);
+  }
+
+  /** The players on this side's bench who have not been used yet. */
+  bench(side: Side): SquadPlayer[] {
+    return this.squadPlayers[side].filter(
+      (player) => !this.usedNumbers[side].has(player.number)
+    );
+  }
+
+  subsLeft(side: Side): number {
+    return Math.max(0, MAX_SUBSTITUTIONS - this.subsUsed[side]);
+  }
+
+  /**
+   * Send a bench player on for a shirt that is still on the pitch. Keepers only
+   * replace keepers, an unused bench player can come on, and nobody who has
+   * already played can come back. Returns the record, or null if refused.
+   */
+  substitute(side: Side, outNumber: number, inNumber: number): Substitution | null {
+    if (this.subsUsed[side] >= MAX_SUBSTITUTIONS) return null;
+    const out = this.players.find(
+      (player) => player.side === side && player.number === outNumber
+    );
+    const incoming = this.squadPlayers[side].find((player) => player.number === inNumber);
+    if (!out || !incoming || isUnavailable(out)) return null;
+    if (this.usedNumbers[side].has(incoming.number)) return null;
+    if (out.isGK !== (incoming.role === 'GK')) return null;
+
+    const outName = out.name;
+    this.usedNumbers[side].add(incoming.number);
+    out.number = incoming.number;
+    out.name = incoming.name;
+    out.role = incoming.role;
+    out.isGK = incoming.role === 'GK';
+    out.yellow = 0;
+    out.tackleAt = 0;
+    out.stamina = 1;
+    this.subsUsed[side] += 1;
+
+    const record: Substitution = {
+      side,
+      minute: this.minute(),
+      outNumber,
+      outName,
+      inNumber: incoming.number,
+      inName: incoming.name
+    };
+    this.substitutions.push(record);
+    this.squadVersion += 1;
+    return record;
   }
 
   drainEvents(): SimEventType[] {

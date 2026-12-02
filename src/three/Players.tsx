@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { KitColors } from '../types';
+import type { KitBase, KitColors } from '../types';
 import type { MatchSimulation, SimPlayer } from './sim/MatchSimulation';
 
 const SKIN_TONES = [
@@ -63,7 +63,7 @@ function numberTexture(number: number, shirt: string, trim: string): THREE.Canva
   return texture;
 }
 
-function kitShirtTexture(kit: KitColors): THREE.CanvasTexture {
+function kitShirtTexture(kit: KitBase): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
@@ -156,10 +156,21 @@ function playerLook(player: SimPlayer) {
   };
 }
 
+interface PlayerSlot {
+  side: 'home' | 'away';
+  isGK: boolean;
+  /** Index within the side's outfield torso/sleeve pools. */
+  slot: number;
+  /** Index within the side's keeper torso/sleeve pools. */
+  keeperSlot: number;
+}
+
 interface PlayersProps {
   sim: MatchSimulation;
   kits: { home: KitColors; away: KitColors };
   controlledId: number;
+  /** Changes when a substitution hands a shirt to another player. */
+  revision: number;
 }
 
 /**
@@ -168,7 +179,7 @@ interface PlayersProps {
  * elbows, plus kit trim, socks and boots. Every limb is driven by a running
  * cycle, so the side reads as players rather than blocks.
  */
-export function Players({ sim, kits, controlledId }: PlayersProps) {
+export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
   const count = sim.players.length;
 
   const torsoHomeMesh = useRef<THREE.InstancedMesh>(null);
@@ -182,6 +193,10 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
   const bootMesh = useRef<THREE.InstancedMesh>(null);
   const sleeveHomeMesh = useRef<THREE.InstancedMesh>(null);
   const sleeveAwayMesh = useRef<THREE.InstancedMesh>(null);
+  const keeperTorsoHomeMesh = useRef<THREE.InstancedMesh>(null);
+  const keeperTorsoAwayMesh = useRef<THREE.InstancedMesh>(null);
+  const keeperSleeveHomeMesh = useRef<THREE.InstancedMesh>(null);
+  const keeperSleeveAwayMesh = useRef<THREE.InstancedMesh>(null);
   const bicepMesh = useRef<THREE.InstancedMesh>(null);
   const forearmMesh = useRef<THREE.InstancedMesh>(null);
   const handMesh = useRef<THREE.InstancedMesh>(null);
@@ -285,24 +300,37 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     };
   }, []);
 
-  const looks = useMemo(() => sim.players.map(playerLook), [sim]);
+  const looks = useMemo(() => sim.players.map(playerLook), [sim, revision]);
 
-  const sideSlots = useMemo(() => {
-    let home = 0;
-    let away = 0;
-    return sim.players.map((player) => ({
-      side: player.side,
-      slot: player.side === 'home' ? home++ : away++
-    }));
-  }, [sim]);
-  const homeCount = Math.max(1, sideSlots.filter((slot) => slot.side === 'home').length);
-  const awayCount = Math.max(1, sideSlots.length - homeCount);
+  /* Outfielders and keepers are pooled separately: keepers wear their own shirt. */
+  const sideSlots = useMemo<PlayerSlot[]>(() => {
+    const counters = { home: 0, away: 0, homeKeeper: 0, awayKeeper: 0 };
+    return sim.players.map((player) => {
+      if (player.side === 'home') {
+        return player.isGK
+          ? { side: 'home', isGK: true, slot: -1, keeperSlot: counters.homeKeeper++ }
+          : { side: 'home', isGK: false, slot: counters.home++, keeperSlot: -1 };
+      }
+      return player.isGK
+        ? { side: 'away', isGK: true, slot: -1, keeperSlot: counters.awayKeeper++ }
+        : { side: 'away', isGK: false, slot: counters.away++, keeperSlot: -1 };
+    });
+  }, [sim, revision]);
 
-  /* One patterned shirt texture per side, shared by torso and sleeves. */
+  const homeSlots = sideSlots.filter((slot) => slot.side === 'home');
+  const awaySlots = sideSlots.filter((slot) => slot.side === 'away');
+  const homeCount = Math.max(1, homeSlots.filter((slot) => !slot.isGK).length);
+  const awayCount = Math.max(1, awaySlots.filter((slot) => !slot.isGK).length);
+  const homeKeeperCount = Math.max(1, homeSlots.filter((slot) => slot.isGK).length);
+  const awayKeeperCount = Math.max(1, awaySlots.filter((slot) => slot.isGK).length);
+
+  /* One patterned shirt texture per shirt (outfield and keeper), shared by torso and sleeves. */
   const kitMaps = useMemo(
     () => ({
       home: kitShirtTexture(kits.home),
-      away: kitShirtTexture(kits.away)
+      away: kitShirtTexture(kits.away),
+      homeKeeper: kitShirtTexture(kits.home.keeper),
+      awayKeeper: kitShirtTexture(kits.away.keeper)
     }),
     [kits]
   );
@@ -311,6 +339,8 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     () => ({
       homeKit: new THREE.MeshStandardMaterial({ map: kitMaps.home, roughness: 0.82, metalness: 0.02 }),
       awayKit: new THREE.MeshStandardMaterial({ map: kitMaps.away, roughness: 0.82, metalness: 0.02 }),
+      homeKeeperKit: new THREE.MeshStandardMaterial({ map: kitMaps.homeKeeper, roughness: 0.82, metalness: 0.02 }),
+      awayKeeperKit: new THREE.MeshStandardMaterial({ map: kitMaps.awayKeeper, roughness: 0.82, metalness: 0.02 }),
       kit: new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.02 }),
       skin: new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.01 }),
       hair: new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 }),
@@ -323,10 +353,11 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
   const numberMaps = useMemo(
     () =>
       sim.players.map((player) => {
-        const kit = player.side === 'home' ? kits.home : kits.away;
+        const sideKit = player.side === 'home' ? kits.home : kits.away;
+        const kit = player.isGK ? sideKit.keeper : sideKit;
         return numberTexture(player.number, kit.shirt, kit.trim);
       }),
-    [sim, kits]
+    [sim, kits, revision]
   );
 
   useEffect(
@@ -347,7 +378,8 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     };
 
     sim.players.forEach((player, index) => {
-      const kit = player.side === 'home' ? kits.home : kits.away;
+      const sideKit = player.side === 'home' ? kits.home : kits.away;
+      const kit = player.isGK ? sideKit.keeper : sideKit;
       const look = looks[index];
       const legLeft = index * 2;
       const legRight = legLeft + 1;
@@ -493,11 +525,24 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
 
     const hidePlayer = (index: number) => {
       const layout = sideSlots[index];
-      const torso = layout.side === 'home' ? torsoHomeMesh.current : torsoAwayMesh.current;
-      hide(torso, layout.slot);
-      const sleeves = layout.side === 'home' ? sleeveHomeMesh.current : sleeveAwayMesh.current;
-      hide(sleeves, layout.slot * 2);
-      hide(sleeves, layout.slot * 2 + 1);
+      const slot = layout.isGK ? layout.keeperSlot : layout.slot;
+      const torso = layout.isGK
+        ? layout.side === 'home'
+          ? keeperTorsoHomeMesh.current
+          : keeperTorsoAwayMesh.current
+        : layout.side === 'home'
+          ? torsoHomeMesh.current
+          : torsoAwayMesh.current;
+      hide(torso, slot);
+      const sleeves = layout.isGK
+        ? layout.side === 'home'
+          ? keeperSleeveHomeMesh.current
+          : keeperSleeveAwayMesh.current
+        : layout.side === 'home'
+          ? sleeveHomeMesh.current
+          : sleeveAwayMesh.current;
+      hide(sleeves, slot * 2);
+      hide(sleeves, slot * 2 + 1);
       [
         shortsMesh,
         neckMesh,
@@ -595,14 +640,14 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
 
       rig.root.updateMatrixWorld(true);
 
-      setStatic(
-        layout.side === 'home' ? torsoHomeMesh.current : torsoAwayMesh.current,
-        layout.slot,
-        rig.upper,
-        0,
-        0.36,
-        0
-      );
+      const torso = layout.isGK
+        ? layout.side === 'home'
+          ? keeperTorsoHomeMesh.current
+          : keeperTorsoAwayMesh.current
+        : layout.side === 'home'
+          ? torsoHomeMesh.current
+          : torsoAwayMesh.current;
+      setStatic(torso, layout.isGK ? layout.keeperSlot : layout.slot, rig.upper, 0, 0.36, 0);
       setStatic(shortsMesh.current, index, rig.root, 0, 0.01, 0);
       setStatic(shortsHemMesh.current, index * 2, rig.hipLeft, 0, -0.166, 0);
       setStatic(shortsHemMesh.current, index * 2 + 1, rig.hipRight, 0, -0.166, 0);
@@ -637,10 +682,17 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
         bootMesh.current.setMatrixAt(index * 2, rig.ankleLeft.matrixWorld);
         bootMesh.current.setMatrixAt(index * 2 + 1, rig.ankleRight.matrixWorld);
       }
-      const sleeves = layout.side === 'home' ? sleeveHomeMesh.current : sleeveAwayMesh.current;
+      const sleeves = layout.isGK
+        ? layout.side === 'home'
+          ? keeperSleeveHomeMesh.current
+          : keeperSleeveAwayMesh.current
+        : layout.side === 'home'
+          ? sleeveHomeMesh.current
+          : sleeveAwayMesh.current;
       if (sleeves) {
-        sleeves.setMatrixAt(layout.slot * 2, rig.shoulderLeft.matrixWorld);
-        sleeves.setMatrixAt(layout.slot * 2 + 1, rig.shoulderRight.matrixWorld);
+        const slot = layout.isGK ? layout.keeperSlot : layout.slot;
+        sleeves.setMatrixAt(slot * 2, rig.shoulderLeft.matrixWorld);
+        sleeves.setMatrixAt(slot * 2 + 1, rig.shoulderRight.matrixWorld);
       }
       if (bicepMesh.current) {
         bicepMesh.current.setMatrixAt(index * 2, rig.shoulderLeft.matrixWorld);
@@ -710,6 +762,8 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
     <group>
       <instancedMesh ref={torsoHomeMesh} args={[geometries.torso, materials.homeKit, homeCount]} frustumCulled={false} />
       <instancedMesh ref={torsoAwayMesh} args={[geometries.torso, materials.awayKit, awayCount]} frustumCulled={false} />
+      <instancedMesh ref={keeperTorsoHomeMesh} args={[geometries.torso, materials.homeKeeperKit, homeKeeperCount]} frustumCulled={false} />
+      <instancedMesh ref={keeperTorsoAwayMesh} args={[geometries.torso, materials.awayKeeperKit, awayKeeperCount]} frustumCulled={false} />
       <instancedMesh ref={shortsMesh} args={[geometries.shorts, materials.kit, count]} frustumCulled={false} />
       <instancedMesh ref={shortsHemMesh} args={[geometries.shortsHem, materials.kit, count * 2]} frustumCulled={false} />
       <instancedMesh ref={shortLegMesh} args={[geometries.shortLeg, materials.kit, count * 2]} frustumCulled={false} />
@@ -719,6 +773,8 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
       <instancedMesh ref={bootMesh} args={[geometries.boot, materials.boot, count * 2]} frustumCulled={false} />
       <instancedMesh ref={sleeveHomeMesh} args={[geometries.sleeve, materials.homeKit, homeCount * 2]} frustumCulled={false} />
       <instancedMesh ref={sleeveAwayMesh} args={[geometries.sleeve, materials.awayKit, awayCount * 2]} frustumCulled={false} />
+      <instancedMesh ref={keeperSleeveHomeMesh} args={[geometries.sleeve, materials.homeKeeperKit, homeKeeperCount * 2]} frustumCulled={false} />
+      <instancedMesh ref={keeperSleeveAwayMesh} args={[geometries.sleeve, materials.awayKeeperKit, awayKeeperCount * 2]} frustumCulled={false} />
       <instancedMesh ref={bicepMesh} args={[geometries.bicep, materials.skin, count * 2]} frustumCulled={false} />
       <instancedMesh ref={forearmMesh} args={[geometries.forearm, materials.skin, count * 2]} frustumCulled={false} />
       <instancedMesh ref={handMesh} args={[geometries.hand, materials.skin, count * 2]} frustumCulled={false} />

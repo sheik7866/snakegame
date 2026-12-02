@@ -4,7 +4,14 @@ import type { Settings } from '../save/SaveManager';
 import { STAGE_LABELS, type TournamentState } from '../tournament/TournamentManager';
 import { Flag } from './Flag';
 
-export type GameModeId = 'quick' | 'tournament' | 'penalty' | 'practice' | 'career' | 'teams';
+export type GameModeId =
+  | 'quick'
+  | 'tournament'
+  | 'penalty'
+  | 'practice'
+  | 'career'
+  | 'teams'
+  | 'squad';
 
 interface MenuProps {
   tournament: TournamentState | null;
@@ -32,6 +39,13 @@ const MODES: { id: GameModeId; title: string; blurb: string; glyph: string; tone
     blurb: 'Any two nations under the lights.',
     glyph: '⚡',
     tone: 'green'
+  },
+  {
+    id: 'squad',
+    title: 'Squad',
+    blurb: 'Pick your XI and manage the bench.',
+    glyph: '🧩',
+    tone: 'silver'
   },
   {
     id: 'penalty',
@@ -68,16 +82,19 @@ export function Menu({
       <div className="hero-glow" aria-hidden="true" />
 
       <section className="hero">
-        <p className="kicker">Three.js match engine · 48 nations</p>
-        <h1>
-          World Cup
-          <span className="hero-year">26</span>
-        </h1>
-        <p className="hero-sub">3D Football Career</p>
-        <p className="lede">
-          A full stadium, eleven-a-side football and a season to win. Take your nation through a
-          career campaign or the whole 2026 tournament — every match played in 3D.
-        </p>
+        <div className="hero-art" aria-hidden="true" />
+        <div className="hero-copy">
+          <p className="kicker">Three.js match engine · 48 nations</p>
+          <h1>
+            World Cup
+            <span className="hero-year">26</span>
+          </h1>
+          <p className="hero-sub">3D Football Career</p>
+          <p className="lede">
+            A full stadium, eleven-a-side football and a season to win. Take your nation through
+            a career campaign or the whole 2026 tournament — every match played in 3D.
+          </p>
+        </div>
       </section>
 
       <button type="button" className="career-cta" onClick={onCareer}>

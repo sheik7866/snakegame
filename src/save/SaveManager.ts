@@ -6,6 +6,7 @@ const TOURNAMENT_KEY = 'wc26.tournament.v1';
 const SETTINGS_KEY = 'wc26.settings.v1';
 const TEAMS_KEY = 'wc26.teams.v1';
 const CAREER_KEY = 'wc26.career.v1';
+const LINEUPS_KEY = 'wc26.lineups.v1';
 
 export interface Settings {
   sound: boolean;
@@ -77,9 +78,43 @@ export class SaveManager {
     }
   }
 
+  /** Saved starting elevens, keyed by team code. */
+  static getLineups(): Record<string, number[]> {
+    const raw = this.read<Record<string, unknown>>(LINEUPS_KEY);
+    if (!raw || typeof raw !== 'object') return {};
+    const lineups: Record<string, number[]> = {};
+    for (const [teamId, numbers] of Object.entries(raw)) {
+      if (
+        Array.isArray(numbers) &&
+        numbers.length === 11 &&
+        numbers.every((number) => typeof number === 'number')
+      ) {
+        lineups[teamId] = numbers.slice();
+      }
+    }
+    return lineups;
+  }
+
+  /** Pass null to drop the custom XI and go back to the default selection. */
+  static saveLineup(teamId: string, numbers: number[] | null): void {
+    const lineups = this.getLineups();
+    if (numbers) lineups[teamId] = numbers;
+    else delete lineups[teamId];
+    this.write(LINEUPS_KEY, lineups);
+  }
+
+  static clearLineups(): void {
+    try {
+      window.localStorage.removeItem(LINEUPS_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+
   static clearAll(): void {
     this.clearTournament();
     this.clearCareer();
+    this.clearLineups();
   }
 
   static getSettings(): Settings {

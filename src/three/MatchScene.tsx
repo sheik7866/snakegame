@@ -16,6 +16,8 @@ interface MatchSceneProps {
   sim: MatchSimulation;
   zoom: number;
   quality: Quality;
+  /** Bumped by the simulation when a substitute takes a shirt. */
+  revision?: number;
 }
 
 function SimulationDriver({ sim }: { sim: MatchSimulation }) {
@@ -41,7 +43,7 @@ function ControlWatcher({
   return null;
 }
 
-export function MatchScene({ sim, zoom, quality }: MatchSceneProps) {
+export function MatchScene({ sim, zoom, quality, revision = 0 }: MatchSceneProps) {
   const kits = useMemo(() => resolveKits(sim.home, sim.away), [sim.home, sim.away]);
   const [controlledId, setControlledId] = useState(sim.controlledId);
   // Contact shadows rather than a shadow-map pass: much cheaper on modest GPUs.
@@ -65,20 +67,22 @@ export function MatchScene({ sim, zoom, quality }: MatchSceneProps) {
         onDecline={() => setDpr(1)}
         onIncline={() => setDpr(maxDpr)}
       />
-      <color attach="background" args={['#060d19']} />
-      <fog attach="fog" args={['#08111f', 120, 320]} />
+      <color attach="background" args={['#050b16']} />
+      <fog attach="fog" args={['#0a1726', 120, 420]} />
 
-      <ambientLight intensity={0.55} />
-      <hemisphereLight args={['#9dc0ff', '#1d3527', 0.7]} />
-      <directionalLight position={[38, 62, 26]} intensity={2.1} color="#fdf6e6" />
-      <directionalLight position={[-40, 30, -34]} intensity={0.55} color="#b9d4ff" />
+      <ambientLight intensity={0.44} />
+      <hemisphereLight args={['#a8c6ff', '#22412e', 0.82]} />
+      <directionalLight position={[38, 62, 26]} intensity={2.15} color="#fff3df" />
+      <directionalLight position={[-40, 34, -40]} intensity={0.85} color="#a8caff" />
+      {/* Low fill from the camera side, so the far stand and its crowd read. */}
+      <directionalLight position={[0, 26, -78]} intensity={0.7} color="#d6e4ff" />
 
       <SimulationDriver sim={sim} />
       <ControlWatcher sim={sim} onSwitch={setControlledId} />
       <Stadium quality={quality} />
       <FootShadows sim={sim} />
 
-      <Players sim={sim} kits={kits} controlledId={controlledId} />
+      <Players sim={sim} kits={kits} controlledId={controlledId} revision={revision} />
 
       <Ball ball={sim.ball} shadows={shadows} />
       <CameraRig sim={sim} zoom={zoom} />

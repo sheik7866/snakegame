@@ -6,6 +6,7 @@ import { MatchReport } from './MatchReport';
 import { MatchScene, type Quality } from '../three/MatchScene';
 import {
   FIELD,
+  MAX_SUBSTITUTIONS,
   MatchSimulation,
   type SimCard,
   type SimSnapshot
@@ -20,6 +21,8 @@ interface MatchScreenProps {
   knockout?: boolean;
   homeSuspended?: number;
   awaySuspended?: number;
+  homeLineup?: number[];
+  awayLineup?: number[];
   zoom?: number;
   quality?: Quality;
   onFinish: (result: MatchResult) => void;
@@ -37,6 +40,8 @@ export function MatchScreen({
   knockout = false,
   homeSuspended = 0,
   awaySuspended = 0,
+  homeLineup,
+  awayLineup,
   zoom: initialZoom = 0.55,
   quality = 'high',
   onFinish,
@@ -47,6 +52,10 @@ export function MatchScreen({
   const [intro, setIntro] = useState(true);
   const [zoom, setZoom] = useState(initialZoom);
   const [card, setCard] = useState<SimCard | null>(null);
+  const [subsOpen, setSubsOpen] = useState(false);
+  const [outNumber, setOutNumber] = useState<number | null>(null);
+  const [inNumber, setInNumber] = useState<number | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const pausedRef = useRef(false);
 
   const sim = useMemo(
@@ -59,12 +68,14 @@ export function MatchScreen({
         practice,
         homeSuspended,
         awaySuspended,
+        homeLineup,
+        awayLineup,
         onFinish: (value) => {
           AudioManager.whistle();
           setResult(value);
         }
       }),
-    [home, away, userSide, halfSeconds, practice, homeSuspended, awaySuspended]
+    [home, away, userSide, halfSeconds, practice, homeSuspended, awaySuspended, homeLineup, awayLineup]
   );
 
   const [snapshot, setSnapshot] = useState<SimSnapshot>(() => sim.snapshot());
@@ -74,6 +85,11 @@ export function MatchScreen({
       pausedRef.current = value;
       setPaused(value);
       sim.paused = value;
+      if (!value) {
+        setSubsOpen(false);
+        setOutNumber(null);
+        setInNumber(null);
+      }
     },
     [sim]
   );
@@ -84,6 +100,10 @@ export function MatchScreen({
     setIntro(true);
     setResult(null);
     setPaused(false);
+    setSubsOpen(false);
+    setOutNumber(null);
+    setInNumber(null);
+    setToast(null);
     pausedRef.current = false;
     const timer = window.setTimeout(() => {
       setIntro(false);
@@ -125,6 +145,23 @@ export function MatchScreen({
     const timer = window.setTimeout(() => setCard(null), 2600);
     return () => window.clearTimeout(timer);
   }, [card]);
+
+  /* A substitution notice stays up long enough to read. */
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  /* A phone turned to portrait pauses the match instead of losing it. */
+  useEffect(() => {
+    const onOrientation = (event: Event) => {
+      const detail = (event as CustomEvent<{ portrait?: boolean }>).detail;
+      if (detail?.portrait) setPausedBoth(true);
+    };
+    window.addEventListener('wc26:orientation', onOrientation);
+    return () => window.removeEventListener('wc26:orientation', onOrientation);
+  }, [setPausedBoth]);
 
   /* Keyboard. */
   useEffect(() => {
@@ -175,10 +212,55 @@ export function MatchScreen({
   const homeScore = snapshot.homeGoals;
   const awayScore = snapshot.awayGoals;
 
+  /* In-match substitutions for the side you control. */
+  const userTeam = userSide === 'home' ? home : away;
+  const subsLeft = sim.subsLeft(userSide);
+  const bench = sim.bench(userSide);
+  const onPitch = sim.players.filter(
+    (player) => player.side === userSide && !player.sentOff && !player.suspended
+  );
+  const outgoing =
+    outNumber === null ? null : onPitch.find((player) => player.number === outNumber) ?? null;
+  const incoming =
+    inNumber === null ? null : bench.find((player) => player.number === inNumber) ?? null;
+  const keeperClash =
+    outgoing !== null && incoming !== null && outgoing.isGK !== (incoming.role === 'GK');
+  const canSub = outgoing !== null && incoming !== null && !keeperClash && subsLeft > 0;
+  const subsHint =
+    subsLeft === 0
+      ? 'All five substitutions have been used.'
+      : outgoing === null && incoming === null
+        ? 'Pick the player coming off, then his replacement.'
+        : incoming === null
+          ? 'Now pick the replacement from the bench.'
+          : outgoing === null
+            ? 'Now pick the player coming off.'
+            : keeperClash
+              ? 'A goalkeeper can only replace the goalkeeper.'
+              : 'Ready to confirm.';
+
+  const closeSubs = () => {
+    setSubsOpen(false);
+    setOutNumber(null);
+    setInNumber(null);
+  };
+
+  const makeSub = () => {
+    if (outgoing === null || incoming === null) return;
+    const record = sim.substitute(userSide, outgoing.number, incoming.number);
+    if (!record) {
+      setToast('That substitution is not allowed.');
+      return;
+    }
+    AudioManager.click();
+    setToast(`${record.inName} replaces ${record.outName}`);
+    closeSubs();
+  };
+
   return (
     <div className={`match-screen ${practice ? 'is-practice' : ''}`}>
       <div className="pitch-wrap pitch-wrap-3d" onWheel={onWheel}>
-        <Scene sim={sim} zoom={zoom} quality={quality} />
+        <Scene sim={sim} zoom={zoom} quality={quality} revision={sim.squadVersion} />
 
         <div className="match-topbar">
           {!intro && !result && (
@@ -237,6 +319,13 @@ export function MatchScreen({
           </div>
         )}
 
+        {toast && !intro && !result && (
+          <div className="match-toast" role="status">
+            <span className="match-toast-tag">SUB</span>
+            <span>{toast}</span>
+          </div>
+        )}
+
         {practice && !intro && !result && (
           <div className="practice-tip">
             Training session — dribble at the keeper, then hit <kbd>J</kbd> to shoot.
@@ -260,7 +349,7 @@ export function MatchScreen({
           </div>
         )}
 
-        {paused && !result && (
+        {paused && !subsOpen && !result && (
           <div className="overlay match-pause-overlay">
             <div className="overlay-card pause-card">
               <p className="kicker">Match paused</p>
@@ -325,6 +414,14 @@ export function MatchScreen({
                 <button type="button" className="btn btn-primary" onClick={() => setPausedBoth(false)}>
                   Resume
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setSubsOpen(true)}
+                  disabled={bench.length === 0}
+                >
+                  Substitutions · {subsLeft}
+                </button>
                 <button type="button" className="btn btn-ghost" onClick={onQuit}>
                   Quit match
                 </button>
@@ -333,6 +430,83 @@ export function MatchScreen({
               <p className="pause-hint">
                 WASD move · Space pass · J shoot · K tackle · Shift sprint · [ ] zoom
               </p>
+            </div>
+          </div>
+        )}
+
+        {paused && subsOpen && !result && (
+          <div className="overlay match-pause-overlay">
+            <div className="overlay-card pause-card subs-card">
+              <p className="kicker">Substitutions</p>
+              <h2>{userTeam.name}</h2>
+              <p className="subs-count">
+                <b>{subsLeft}</b> of {MAX_SUBSTITUTIONS} changes left
+              </p>
+
+              <div className="subs-columns">
+                <section>
+                  <h3>On the pitch</h3>
+                  <ul className="subs-list">
+                    {onPitch.map((player) => (
+                      <li key={player.id}>
+                        <button
+                          type="button"
+                          className={outNumber === player.number ? 'is-selected' : ''}
+                          aria-pressed={outNumber === player.number}
+                          onClick={() =>
+                            setOutNumber(outNumber === player.number ? null : player.number)
+                          }
+                        >
+                          <span className="subs-shirt">{player.number}</span>
+                          <span className="subs-name">{player.name}</span>
+                          <span className="subs-role">{player.role}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+
+                <section>
+                  <h3>Bench</h3>
+                  <ul className="subs-list">
+                    {bench.map((player) => (
+                      <li key={player.number}>
+                        <button
+                          type="button"
+                          className={inNumber === player.number ? 'is-selected' : ''}
+                          aria-pressed={inNumber === player.number}
+                          onClick={() =>
+                            setInNumber(inNumber === player.number ? null : player.number)
+                          }
+                        >
+                          <span className="subs-shirt">{player.number}</span>
+                          <span className="subs-name">{player.name}</span>
+                          <span className="subs-role">{player.role}</span>
+                        </button>
+                      </li>
+                    ))}
+                    {bench.length === 0 && (
+                      <li className="subs-empty">No players left on the bench.</li>
+                    )}
+                  </ul>
+                </section>
+              </div>
+
+              <p className={`subs-hint ${canSub ? 'is-ready' : ''}`}>{subsHint}</p>
+
+              <div className="overlay-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!canSub}
+                  onClick={makeSub}
+                >
+                  Make substitution
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={closeSubs}>
+                  Back
+                </button>
+              </div>
             </div>
           </div>
         )}

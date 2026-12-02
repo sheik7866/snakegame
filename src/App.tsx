@@ -4,9 +4,11 @@ import { CareerManager, type CareerState } from './career/CareerManager';
 import { CareerScreen } from './components/CareerScreen';
 import { Flag } from './components/Flag';
 import { Menu, type GameModeId } from './components/Menu';
+import { LandscapeGate } from './components/LandscapeGate';
 import { MatchScreen } from './components/MatchScreen';
 import { PenaltyScreen } from './components/PenaltyScreen';
 import { SettingsScreen } from './components/SettingsScreen';
+import { SquadScreen } from './components/SquadScreen';
 import { TeamSelect } from './components/TeamSelect';
 import { TournamentScreen } from './components/TournamentScreen';
 import { TEAMS, getTeam } from './data/teams';
@@ -25,6 +27,7 @@ type View =
   | { name: 'menu' }
   | { name: 'select'; mode: GameModeId }
   | { name: 'settings' }
+  | { name: 'squad'; teamId: string; from: 'menu' | 'career' }
   | { name: 'tournament' }
   | { name: 'career' }
   | {
@@ -62,6 +65,7 @@ export default function App() {
   );
   const [career, setCareer] = useState<CareerState | null>(() => SaveManager.getCareer());
   const [settings, setSettings] = useState<Settings>(() => SaveManager.getSettings());
+  const [lineups, setLineups] = useState<Record<string, number[]>>(() => SaveManager.getLineups());
 
   useEffect(() => {
     AudioManager.enabled = settings.sound;
@@ -78,7 +82,32 @@ export default function App() {
     setCareer({ ...next });
   }
 
+  function persistLineup(teamId: string, numbers: number[] | null) {
+    SaveManager.saveLineup(teamId, numbers);
+    setLineups((current) => {
+      const next = { ...current };
+      if (numbers) next[teamId] = numbers;
+      else delete next[teamId];
+      return next;
+    });
+  }
+
+  function openSquad(from: 'menu' | 'career' = 'menu') {
+    AudioManager.unlock();
+    AudioManager.click();
+    const teamId =
+      career?.teamId ??
+      tournament?.playerTeamId ??
+      SaveManager.getLastTeams()?.[0] ??
+      TEAMS[0].id;
+    setView({ name: 'squad', teamId, from });
+  }
+
   function chooseMode(mode: GameModeId) {
+    if (mode === 'squad') {
+      openSquad();
+      return;
+    }
     AudioManager.unlock();
     AudioManager.click();
     setView({ name: 'select', mode });
@@ -401,7 +430,8 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <LandscapeGate>
+      <div className="app-shell">
       {view.name === 'menu' && (
         <Menu
           tournament={tournament}
@@ -422,6 +452,17 @@ export default function App() {
         />
       )}
 
+      {view.name === 'squad' && (
+        <SquadScreen
+          teamId={view.teamId}
+          lineups={lineups}
+          onSave={persistLineup}
+          onBack={() =>
+            setView(view.from === 'career' && career ? { name: 'career' } : { name: 'menu' })
+          }
+        />
+      )}
+
       {view.name === 'settings' && (
         <SettingsScreen
           settings={settings}
@@ -438,6 +479,7 @@ export default function App() {
       {view.name === 'select' && (
         <TeamSelect
           mode={view.mode}
+          lineups={lineups}
           onBack={() => setView({ name: 'menu' })}
           onConfirm={confirmTeams}
         />
@@ -453,6 +495,8 @@ export default function App() {
           knockout={view.context.kind === 'knockout'}
           homeSuspended={view.homeSuspended ?? 0}
           awaySuspended={view.awaySuspended ?? 0}
+          homeLineup={lineups[view.home.id]}
+          awayLineup={lineups[view.away.id]}
           zoom={settings.cameraZoom}
           quality={settings.quality}
           onFinish={finishMatch}
@@ -493,6 +537,7 @@ export default function App() {
             setView({ name: 'select', mode: 'career' });
           }}
           onExit={() => setView({ name: 'menu' })}
+          onManageSquad={() => openSquad('career')}
         />
       )}
 
@@ -545,6 +590,7 @@ export default function App() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </LandscapeGate>
   );
 }
