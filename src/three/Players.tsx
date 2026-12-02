@@ -2,9 +2,33 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { KitColors } from '../data/teams';
-import type { MatchSimulation } from './sim/MatchSimulation';
+import type { MatchSimulation, SimPlayer } from './sim/MatchSimulation';
 
-const SKIN_TONES = ['#c58b63', '#e0ac86', '#8d5a3b', '#f0c5a2', '#6f452c', '#d09a72'];
+const SKIN_TONES = [
+  '#8c5a3c',
+  '#a96f4d',
+  '#c98f6a',
+  '#e0ac86',
+  '#f0c5a2',
+  '#6f452c',
+  '#d09a72',
+  '#b97a58'
+];
+
+const HAIR_COLORS = [
+  '#14100d',
+  '#211812',
+  '#35251a',
+  '#4b3320',
+  '#76522f',
+  '#b08a57',
+  '#0b0908'
+];
+
+const THIGH_LENGTH = 0.43;
+const CALF_LENGTH = 0.42;
+const UPPER_ARM_LENGTH = 0.255;
+const FORE_ARM_LENGTH = 0.255;
 
 function luminance(hex: string): number {
   const value = hex.replace('#', '');
@@ -28,7 +52,7 @@ function numberTexture(number: number, shirt: string, trim: string): THREE.Canva
           : '#f7fbff'
         : trim;
     ctx.fillStyle = ink;
-    ctx.font = 'bold 108px Inter, Arial, sans-serif';
+    ctx.font = 'bold 96px Inter, Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(number), 64, 84);
@@ -39,6 +63,25 @@ function numberTexture(number: number, shirt: string, trim: string): THREE.Canva
   return texture;
 }
 
+function hashName(value: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function playerLook(player: SimPlayer) {
+  const hash = hashName(`${player.name}-${player.id}`);
+  return {
+    height: 0.98 + ((hash >>> 3) % 7) * 0.01 + (player.isGK ? 0.02 : 0),
+    skin: SKIN_TONES[(hash >>> 9) % SKIN_TONES.length],
+    hair: HAIR_COLORS[(hash >>> 14) % HAIR_COLORS.length],
+    boot: (hash >>> 19) % 4 === 0 ? '#eef1f4' : '#10151c'
+  };
+}
+
 interface PlayersProps {
   sim: MatchSimulation;
   kits: { home: KitColors; away: KitColors };
@@ -46,49 +89,133 @@ interface PlayersProps {
 }
 
 /**
- * All 22 footballers, drawn with instanced body parts so the whole team is a
- * handful of draw calls. Limbs are animated per instance (running cycle), and
- * shirt numbers are individual textured planes so each kit stays readable.
+ * All 22 footballers, built from instanced humanoid parts. The rig uses a
+ * rounded torso, head and hair, joints at the hips, knees, shoulders and
+ * elbows, plus kit trim, socks and boots. Every limb is driven by a running
+ * cycle, so the side reads as players rather than blocks.
  */
 export function Players({ sim, kits, controlledId }: PlayersProps) {
   const count = sim.players.length;
-  const torso = useRef<THREE.InstancedMesh>(null);
-  const shorts = useRef<THREE.InstancedMesh>(null);
-  const heads = useRef<THREE.InstancedMesh>(null);
-  const hair = useRef<THREE.InstancedMesh>(null);
-  const legs = useRef<THREE.InstancedMesh>(null);
-  const boots = useRef<THREE.InstancedMesh>(null);
-  const arms = useRef<THREE.InstancedMesh>(null);
+
+  const torsoMesh = useRef<THREE.InstancedMesh>(null);
+  const shortsMesh = useRef<THREE.InstancedMesh>(null);
+  const shortLegMesh = useRef<THREE.InstancedMesh>(null);
+  const thighMesh = useRef<THREE.InstancedMesh>(null);
+  const calfMesh = useRef<THREE.InstancedMesh>(null);
+  const sockBandMesh = useRef<THREE.InstancedMesh>(null);
+  const bootMesh = useRef<THREE.InstancedMesh>(null);
+  const sleeveMesh = useRef<THREE.InstancedMesh>(null);
+  const bicepMesh = useRef<THREE.InstancedMesh>(null);
+  const forearmMesh = useRef<THREE.InstancedMesh>(null);
+  const handMesh = useRef<THREE.InstancedMesh>(null);
+  const cuffMesh = useRef<THREE.InstancedMesh>(null);
+  const neckMesh = useRef<THREE.InstancedMesh>(null);
+  const headMesh = useRef<THREE.InstancedMesh>(null);
+  const hairMesh = useRef<THREE.InstancedMesh>(null);
+  const hairBackMesh = useRef<THREE.InstancedMesh>(null);
+  const earMesh = useRef<THREE.InstancedMesh>(null);
+  const noseMesh = useRef<THREE.InstancedMesh>(null);
+  const eyeMesh = useRef<THREE.InstancedMesh>(null);
+  const collarMesh = useRef<THREE.InstancedMesh>(null);
   const ring = useRef<THREE.Mesh>(null);
   const numberRefs = useRef<(THREE.Mesh | null)[]>([]);
 
   const geometries = useMemo(() => {
-    const torsoGeometry = new THREE.BoxGeometry(0.52, 0.68, 0.33);
-    const shortsGeometry = new THREE.BoxGeometry(0.5, 0.3, 0.36);
-    const headGeometry = new THREE.SphereGeometry(0.155, 10, 8);
-    const hairGeometry = new THREE.SphereGeometry(0.15, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
-    const legGeometry = new THREE.BoxGeometry(0.17, 0.88, 0.18);
-    legGeometry.translate(0, -0.44, 0);
-    const bootGeometry = new THREE.BoxGeometry(0.2, 0.13, 0.34);
-    bootGeometry.translate(0, -0.88, 0.05);
-    const armGeometry = new THREE.BoxGeometry(0.15, 0.62, 0.15);
-    armGeometry.translate(0, -0.3, 0);
+    const torso = new THREE.CapsuleGeometry(0.225, 0.16, 6, 16);
+    torso.scale(1, 0.84, 0.66);
+
+    const shorts = new THREE.CapsuleGeometry(0.19, 0.04, 4, 12);
+    shorts.scale(1, 0.58, 0.78);
+
+    const shortLeg = new THREE.CylinderGeometry(0.102, 0.115, 0.17, 12);
+    shortLeg.translate(0, -0.085, 0);
+
+    const thigh = new THREE.CapsuleGeometry(0.075, 0.29, 4, 10);
+    thigh.translate(0, -0.22, 0);
+
+    const calf = new THREE.CapsuleGeometry(0.06, 0.31, 4, 10);
+    calf.translate(0, -0.215, 0);
+
+    const sockBand = new THREE.TorusGeometry(0.063, 0.011, 5, 12);
+    sockBand.rotateX(Math.PI / 2);
+
+    const boot = new THREE.CapsuleGeometry(0.07, 0.16, 4, 10);
+    boot.rotateX(Math.PI / 2);
+    boot.translate(0, -0.045, 0.07);
+
+    const sleeve = new THREE.CapsuleGeometry(0.064, 0.06, 4, 10);
+    sleeve.translate(0, -0.095, 0);
+
+    const bicep = new THREE.CapsuleGeometry(0.05, 0.02, 4, 8);
+    bicep.translate(0, -0.22, 0);
+
+    const forearm = new THREE.CapsuleGeometry(0.052, 0.15, 4, 10);
+    forearm.translate(0, -0.127, 0);
+
+    const hand = new THREE.SphereGeometry(0.052, 10, 8);
+    hand.scale(1, 0.9, 0.78);
+
+    const neck = new THREE.CylinderGeometry(0.052, 0.06, 0.12, 10);
+
+    const head = new THREE.SphereGeometry(0.105, 18, 14);
+    head.scale(1, 1.1, 0.96);
+
+    const hair = new THREE.SphereGeometry(0.11, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.42);
+    hair.scale(1.01, 1.03, 1.01);
+
+    const hairBack = new THREE.SphereGeometry(0.102, 14, 10);
+    hairBack.scale(1.02, 0.82, 0.78);
+
+    const ear = new THREE.SphereGeometry(0.021, 8, 6);
+    ear.scale(0.55, 1, 0.8);
+
+    const nose = new THREE.SphereGeometry(0.018, 8, 6);
+    nose.scale(0.8, 1, 1.3);
+
+    const eye = new THREE.SphereGeometry(0.0115, 6, 6);
+
+    const collar = new THREE.TorusGeometry(0.078, 0.012, 5, 12);
+    collar.rotateX(Math.PI / 2);
+
+    const cuff = new THREE.TorusGeometry(0.064, 0.01, 5, 10);
+    cuff.rotateX(Math.PI / 2);
 
     return {
-      torso: torsoGeometry,
-      shorts: shortsGeometry,
-      head: headGeometry,
-      hair: hairGeometry,
-      leg: legGeometry,
-      boot: bootGeometry,
-      arm: armGeometry
+      torso,
+      shorts,
+      shortLeg,
+      thigh,
+      calf,
+      sockBand,
+      boot,
+      sleeve,
+      bicep,
+      forearm,
+      hand,
+      neck,
+      head,
+      hair,
+      hairBack,
+      ear,
+      nose,
+      eye,
+      collar,
+      cuff
     };
   }, []);
 
-  const material = useMemo(
-    () => new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.02 }),
+  const materials = useMemo(
+    () => ({
+      kit: new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.02 }),
+      skin: new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.01 }),
+      hair: new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 }),
+      boot: new THREE.MeshStandardMaterial({ roughness: 0.34, metalness: 0.05 }),
+      eye: new THREE.MeshBasicMaterial({ color: '#17120f' })
+    }),
     []
   );
+
+  const looks = useMemo(() => sim.players.map(playerLook), [sim]);
 
   const numberMaps = useMemo(
     () =>
@@ -102,115 +229,352 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
   useEffect(
     () => () => {
       Object.values(geometries).forEach((geometry) => geometry.dispose());
-      material.dispose();
+      Object.values(materials).forEach((material) => material.dispose());
       numberMaps.forEach((map) => map.dispose());
     },
-    [geometries, material, numberMaps]
+    [geometries, materials, numberMaps]
   );
 
-  /* Per-instance kit and skin colours, set once. */
+  /* Per-instance kit, skin, hair and boot colours, set once. */
   useEffect(() => {
     const colour = new THREE.Color();
+    const paint = (mesh: THREE.InstancedMesh | null, instance: number, hex: string) => {
+      mesh?.setColorAt(instance, colour.set(hex));
+    };
+
     sim.players.forEach((player, index) => {
       const kit = player.side === 'home' ? kits.home : kits.away;
-      const skin = SKIN_TONES[player.id % SKIN_TONES.length];
+      const look = looks[index];
+      const legLeft = index * 2;
+      const legRight = legLeft + 1;
 
-      torso.current?.setColorAt(index, colour.set(kit.shirt));
-      shorts.current?.setColorAt(index, colour.set(kit.shorts));
-      heads.current?.setColorAt(index, colour.set(skin));
-      hair.current?.setColorAt(index, colour.set('#1a1410'));
-
-      for (let leg = 0; leg < 2; leg += 1) {
-        legs.current?.setColorAt(index * 2 + leg, colour.set(kit.socks));
-        arms.current?.setColorAt(index * 2 + leg, colour.set(skin));
-        boots.current?.setColorAt(index * 2 + leg, colour.set('#10151f'));
-      }
+      paint(torsoMesh.current, index, kit.shirt);
+      paint(shortsMesh.current, index, kit.shorts);
+      paint(shortLegMesh.current, legLeft, kit.shorts);
+      paint(shortLegMesh.current, legRight, kit.shorts);
+      paint(thighMesh.current, legLeft, look.skin);
+      paint(thighMesh.current, legRight, look.skin);
+      paint(calfMesh.current, legLeft, kit.socks);
+      paint(calfMesh.current, legRight, kit.socks);
+      paint(sockBandMesh.current, legLeft, kit.trim);
+      paint(sockBandMesh.current, legRight, kit.trim);
+      paint(bootMesh.current, legLeft, look.boot);
+      paint(bootMesh.current, legRight, look.boot);
+      paint(sleeveMesh.current, legLeft, kit.shirt);
+      paint(sleeveMesh.current, legRight, kit.shirt);
+      paint(bicepMesh.current, legLeft, player.isGK ? kit.shirt : look.skin);
+      paint(bicepMesh.current, legRight, player.isGK ? kit.shirt : look.skin);
+      paint(forearmMesh.current, legLeft, player.isGK ? kit.shirt : look.skin);
+      paint(forearmMesh.current, legRight, player.isGK ? kit.shirt : look.skin);
+      paint(handMesh.current, legLeft, player.isGK ? '#f3f6f9' : look.skin);
+      paint(handMesh.current, legRight, player.isGK ? '#f3f6f9' : look.skin);
+      paint(cuffMesh.current, legLeft, kit.trim);
+      paint(cuffMesh.current, legRight, kit.trim);
+      paint(neckMesh.current, index, look.skin);
+      paint(headMesh.current, index, look.skin);
+      paint(hairMesh.current, index, look.hair);
+      paint(hairBackMesh.current, index, look.hair);
+      paint(earMesh.current, legLeft, look.skin);
+      paint(earMesh.current, legRight, look.skin);
+      paint(noseMesh.current, index, look.skin);
+      paint(collarMesh.current, index, kit.trim);
     });
 
-    [torso, shorts, heads, hair, legs, arms, boots].forEach((ref) => {
+    [
+      torsoMesh,
+      shortsMesh,
+      shortLegMesh,
+      thighMesh,
+      calfMesh,
+      sockBandMesh,
+      bootMesh,
+      sleeveMesh,
+      bicepMesh,
+      forearmMesh,
+      handMesh,
+      cuffMesh,
+      neckMesh,
+      headMesh,
+      hairMesh,
+      hairBackMesh,
+      earMesh,
+      noseMesh,
+      collarMesh
+    ].forEach((ref) => {
       if (ref.current?.instanceColor) ref.current.instanceColor.needsUpdate = true;
       ref.current?.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     });
-  }, [sim, kits]);
+  }, [sim, kits, looks]);
+
+  const rig = useMemo(() => {
+    const root = new THREE.Object3D();
+    const upper = new THREE.Object3D();
+    root.add(upper);
+
+    const hipLeft = new THREE.Object3D();
+    hipLeft.position.set(-0.105, 0, 0);
+    root.add(hipLeft);
+    const kneeLeft = new THREE.Object3D();
+    kneeLeft.position.set(0, -THIGH_LENGTH, 0);
+    hipLeft.add(kneeLeft);
+    const ankleLeft = new THREE.Object3D();
+    ankleLeft.position.set(0, -CALF_LENGTH, 0);
+    kneeLeft.add(ankleLeft);
+
+    const hipRight = new THREE.Object3D();
+    hipRight.position.set(0.105, 0, 0);
+    root.add(hipRight);
+    const kneeRight = new THREE.Object3D();
+    kneeRight.position.set(0, -THIGH_LENGTH, 0);
+    hipRight.add(kneeRight);
+    const ankleRight = new THREE.Object3D();
+    ankleRight.position.set(0, -CALF_LENGTH, 0);
+    kneeRight.add(ankleRight);
+
+    const shoulderLeft = new THREE.Object3D();
+    shoulderLeft.position.set(-0.255, 0.54, 0);
+    upper.add(shoulderLeft);
+    const elbowLeft = new THREE.Object3D();
+    elbowLeft.position.set(0, -UPPER_ARM_LENGTH, 0);
+    shoulderLeft.add(elbowLeft);
+    const wristLeft = new THREE.Object3D();
+    wristLeft.position.set(0, -FORE_ARM_LENGTH, 0);
+    elbowLeft.add(wristLeft);
+
+    const shoulderRight = new THREE.Object3D();
+    shoulderRight.position.set(0.255, 0.54, 0);
+    upper.add(shoulderRight);
+    const elbowRight = new THREE.Object3D();
+    elbowRight.position.set(0, -UPPER_ARM_LENGTH, 0);
+    shoulderRight.add(elbowRight);
+    const wristRight = new THREE.Object3D();
+    wristRight.position.set(0, -FORE_ARM_LENGTH, 0);
+    elbowRight.add(wristRight);
+
+    return {
+      root,
+      upper,
+      hipLeft,
+      kneeLeft,
+      ankleLeft,
+      hipRight,
+      kneeRight,
+      ankleRight,
+      shoulderLeft,
+      elbowLeft,
+      wristLeft,
+      shoulderRight,
+      elbowRight,
+      wristRight
+    };
+  }, []);
 
   const phases = useRef<Float32Array>(new Float32Array(count));
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const partPosition = useMemo(() => new THREE.Vector3(), []);
+  const partScale = useMemo(() => new THREE.Vector3(1, 1, 1), []);
+  const partEuler = useMemo(() => new THREE.Euler(), []);
+  const partQuaternion = useMemo(() => new THREE.Quaternion(), []);
+  const partMatrix = useMemo(() => new THREE.Matrix4(), []);
 
   useFrame((state, delta) => {
     const players = sim.players;
 
+    const hide = (mesh: THREE.InstancedMesh | null, instance: number) => {
+      if (!mesh) return;
+      dummy.position.set(0, -40, 0);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(0.0001);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(instance, dummy.matrix);
+    };
+
+    const hidePlayer = (index: number) => {
+      [
+        torsoMesh,
+        shortsMesh,
+        neckMesh,
+        headMesh,
+        hairMesh,
+        hairBackMesh,
+        noseMesh,
+        collarMesh
+      ].forEach((ref) => hide(ref.current, index));
+      [
+        shortLegMesh,
+        thighMesh,
+        calfMesh,
+        sockBandMesh,
+        bootMesh,
+        sleeveMesh,
+        bicepMesh,
+        forearmMesh,
+        handMesh,
+        cuffMesh,
+        earMesh,
+        eyeMesh
+      ].forEach((ref) => {
+        hide(ref.current, index * 2);
+        hide(ref.current, index * 2 + 1);
+      });
+      const number = numberRefs.current[index];
+      if (number) number.visible = false;
+    };
+
+    const setStatic = (
+      mesh: THREE.InstancedMesh | null,
+      instance: number,
+      parent: THREE.Object3D,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      if (!mesh) return;
+      partPosition.set(x, y, z);
+      partEuler.set(rx, ry, rz);
+      partQuaternion.setFromEuler(partEuler);
+      partScale.set(1, 1, 1);
+      partMatrix.compose(partPosition, partQuaternion, partScale);
+      partMatrix.premultiply(parent.matrixWorld);
+      mesh.setMatrixAt(instance, partMatrix);
+    };
+
     for (let index = 0; index < players.length; index += 1) {
       const player = players[index];
       if (player.sentOff || player.suspended) {
-        // Booked and banned players walk off: hide every part of their instance.
-        dummy.position.set(0, -40, 0);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(0.0001);
-        dummy.updateMatrix();
-        torso.current?.setMatrixAt(index, dummy.matrix);
-        shorts.current?.setMatrixAt(index, dummy.matrix);
-        heads.current?.setMatrixAt(index, dummy.matrix);
-        hair.current?.setMatrixAt(index, dummy.matrix);
-        legs.current?.setMatrixAt(index * 2, dummy.matrix);
-        legs.current?.setMatrixAt(index * 2 + 1, dummy.matrix);
-        boots.current?.setMatrixAt(index * 2, dummy.matrix);
-        boots.current?.setMatrixAt(index * 2 + 1, dummy.matrix);
-        arms.current?.setMatrixAt(index * 2, dummy.matrix);
-        arms.current?.setMatrixAt(index * 2 + 1, dummy.matrix);
-        const hidden = numberRefs.current[index];
-        if (hidden) hidden.scale.setScalar(0.0001);
+        hidePlayer(index);
         continue;
       }
-      const numberNode = numberRefs.current[index];
-      if (numberNode) numberNode.scale.setScalar(1);
+
+      const look = looks[index];
       const yaw = player.facing;
-      const sin = Math.sin(yaw);
-      const cos = Math.cos(yaw);
-      const px = player.pos.x;
-      const pz = player.pos.z;
-
       const speed = Math.hypot(player.vel.x, player.vel.z);
-      phases.current[index] += delta * (3.2 + speed * 1.55);
-      const stride = Math.min(1, speed / 7);
-      const swing = Math.sin(phases.current[index]) * 0.85 * stride;
-      const bob = Math.abs(Math.sin(phases.current[index] * 2)) * 0.055 * stride;
+      const stride = Math.min(1, speed / 6.8);
+      phases.current[index] += delta * (4.1 + speed * 1.65);
+      const cycle = phases.current[index];
 
-      const place = (
-        mesh: THREE.InstancedMesh | null,
-        instance: number,
-        lx: number,
-        ly: number,
-        lz: number,
-        pitch: number
-      ) => {
-        if (!mesh) return;
-        dummy.position.set(px + lx * cos + lz * sin, ly + bob, pz - lx * sin + lz * cos);
-        dummy.rotation.set(pitch, yaw, 0, 'YXZ');
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(instance, dummy.matrix);
-      };
+      const swing = (0.06 + 0.66 * stride) * Math.sin(cycle);
+      const swingRight = (0.06 + 0.66 * stride) * Math.sin(cycle + Math.PI);
+      const kneeLeft = Math.max(0, swing) * 1.15 + 0.035;
+      const kneeRight = Math.max(0, swingRight) * 1.15 + 0.035;
+      const ankleLeft = -(swing + kneeLeft) * 0.62;
+      const ankleRight = -(swingRight + kneeRight) * 0.62;
+      const armLeft = -swing * 0.82;
+      const armRight = -swingRight * 0.82;
+      const elbowBend = -0.16 - stride * 0.62;
+      const bob = Math.abs(Math.sin(cycle * 2)) * 0.036 * stride;
+      const lean = Math.min(0.22, speed * 0.026) + stride * 0.03;
 
-      place(torso.current, index, 0, 1.4, 0, 0);
-      place(shorts.current, index, 0, 0.94, 0, 0);
-      place(heads.current, index, 0, 1.9, 0, 0);
-      place(hair.current, index, 0, 1.96, -0.02, 0);
+      rig.root.position.set(player.pos.x, look.height + bob, player.pos.z);
+      rig.root.rotation.set(0, yaw, 0);
+      rig.root.scale.setScalar(look.height);
+      rig.upper.rotation.x = lean;
 
-      place(legs.current, index * 2, -0.14, 0.88, 0, swing);
-      place(legs.current, index * 2 + 1, 0.14, 0.88, 0, -swing);
-      place(boots.current, index * 2, -0.14, 0.88, 0, swing);
-      place(boots.current, index * 2 + 1, 0.14, 0.88, 0, -swing);
-      place(arms.current, index * 2, -0.32, 1.62, 0, -swing * 0.75);
-      place(arms.current, index * 2 + 1, 0.32, 1.62, 0, swing * 0.75);
+      rig.hipLeft.rotation.x = swing;
+      rig.hipRight.rotation.x = swingRight;
+      rig.kneeLeft.rotation.x = kneeLeft;
+      rig.kneeRight.rotation.x = kneeRight;
+      rig.ankleLeft.rotation.x = ankleLeft;
+      rig.ankleRight.rotation.x = ankleRight;
+
+      rig.shoulderLeft.rotation.set(armLeft, 0, -0.11, 'XYZ');
+      rig.shoulderRight.rotation.set(armRight, 0, 0.11, 'XYZ');
+      rig.elbowLeft.rotation.x = elbowBend - Math.max(0, armLeft) * 0.28;
+      rig.elbowRight.rotation.x = elbowBend - Math.max(0, armRight) * 0.28;
+
+      rig.root.updateMatrixWorld(true);
+
+      setStatic(torsoMesh.current, index, rig.upper, 0, 0.36, 0);
+      setStatic(shortsMesh.current, index, rig.root, 0, 0.01, 0);
+      setStatic(neckMesh.current, index, rig.upper, 0, 0.6, 0);
+      setStatic(headMesh.current, index, rig.upper, 0, 0.78, 0);
+      setStatic(hairMesh.current, index, rig.upper, 0, 0.796, -0.003);
+      setStatic(hairBackMesh.current, index, rig.upper, 0, 0.78, -0.033);
+      setStatic(noseMesh.current, index, rig.upper, 0, 0.775, 0.104);
+      setStatic(earMesh.current, index * 2, rig.upper, -0.107, 0.79, -0.003);
+      setStatic(earMesh.current, index * 2 + 1, rig.upper, 0.107, 0.79, -0.003);
+      setStatic(eyeMesh.current, index * 2, rig.upper, -0.036, 0.798, 0.096);
+      setStatic(eyeMesh.current, index * 2 + 1, rig.upper, 0.036, 0.798, 0.096);
+      setStatic(collarMesh.current, index, rig.upper, 0, 0.59, 0);
+
+      if (shortLegMesh.current) {
+        shortLegMesh.current.setMatrixAt(index * 2, rig.hipLeft.matrixWorld);
+        shortLegMesh.current.setMatrixAt(index * 2 + 1, rig.hipRight.matrixWorld);
+      }
+      if (thighMesh.current) {
+        thighMesh.current.setMatrixAt(index * 2, rig.hipLeft.matrixWorld);
+        thighMesh.current.setMatrixAt(index * 2 + 1, rig.hipRight.matrixWorld);
+      }
+      if (calfMesh.current) {
+        calfMesh.current.setMatrixAt(index * 2, rig.kneeLeft.matrixWorld);
+        calfMesh.current.setMatrixAt(index * 2 + 1, rig.kneeRight.matrixWorld);
+      }
+      if (sockBandMesh.current) {
+        sockBandMesh.current.setMatrixAt(index * 2, rig.kneeLeft.matrixWorld);
+        sockBandMesh.current.setMatrixAt(index * 2 + 1, rig.kneeRight.matrixWorld);
+      }
+      if (bootMesh.current) {
+        bootMesh.current.setMatrixAt(index * 2, rig.ankleLeft.matrixWorld);
+        bootMesh.current.setMatrixAt(index * 2 + 1, rig.ankleRight.matrixWorld);
+      }
+      if (sleeveMesh.current) {
+        sleeveMesh.current.setMatrixAt(index * 2, rig.shoulderLeft.matrixWorld);
+        sleeveMesh.current.setMatrixAt(index * 2 + 1, rig.shoulderRight.matrixWorld);
+      }
+      if (bicepMesh.current) {
+        bicepMesh.current.setMatrixAt(index * 2, rig.shoulderLeft.matrixWorld);
+        bicepMesh.current.setMatrixAt(index * 2 + 1, rig.shoulderRight.matrixWorld);
+      }
+      if (forearmMesh.current) {
+        forearmMesh.current.setMatrixAt(index * 2, rig.elbowLeft.matrixWorld);
+        forearmMesh.current.setMatrixAt(index * 2 + 1, rig.elbowRight.matrixWorld);
+      }
+      if (handMesh.current) {
+        handMesh.current.setMatrixAt(index * 2, rig.wristLeft.matrixWorld);
+        handMesh.current.setMatrixAt(index * 2 + 1, rig.wristRight.matrixWorld);
+      }
+      setStatic(cuffMesh.current, index * 2, rig.shoulderLeft, 0, -0.182, 0);
+      setStatic(cuffMesh.current, index * 2 + 1, rig.shoulderRight, 0, -0.182, 0);
 
       const number = numberRefs.current[index];
       if (number) {
-        number.position.set(px - 0.176 * sin, 1.42 + bob, pz - 0.176 * cos);
-        number.rotation.set(0, yaw + Math.PI, 0);
+        number.visible = true;
+        partPosition.set(0, 0.36, -0.152);
+        partEuler.set(0, Math.PI, 0);
+        partQuaternion.setFromEuler(partEuler);
+        partScale.set(1, 1, 1);
+        partMatrix.compose(partPosition, partQuaternion, partScale);
+        partMatrix.premultiply(rig.upper.matrixWorld);
+        number.matrix.copy(partMatrix);
+        number.matrixWorldNeedsUpdate = true;
       }
     }
 
-    [torso, shorts, heads, hair, legs, boots, arms].forEach((ref) => {
+    [
+      torsoMesh,
+      shortsMesh,
+      shortLegMesh,
+      thighMesh,
+      calfMesh,
+      sockBandMesh,
+      bootMesh,
+      sleeveMesh,
+      bicepMesh,
+      forearmMesh,
+      handMesh,
+      cuffMesh,
+      neckMesh,
+      headMesh,
+      hairMesh,
+      hairBackMesh,
+      earMesh,
+      noseMesh,
+      eyeMesh,
+      collarMesh
+    ].forEach((ref) => {
       if (ref.current) ref.current.instanceMatrix.needsUpdate = true;
     });
 
@@ -223,22 +587,37 @@ export function Players({ sim, kits, controlledId }: PlayersProps) {
 
   return (
     <group>
-      <instancedMesh ref={torso} args={[geometries.torso, material, count]} frustumCulled={false} />
-      <instancedMesh ref={shorts} args={[geometries.shorts, material, count]} frustumCulled={false} />
-      <instancedMesh ref={heads} args={[geometries.head, material, count]} frustumCulled={false} />
-      <instancedMesh ref={hair} args={[geometries.hair, material, count]} frustumCulled={false} />
-      <instancedMesh ref={legs} args={[geometries.leg, material, count * 2]} frustumCulled={false} />
-      <instancedMesh ref={boots} args={[geometries.boot, material, count * 2]} frustumCulled={false} />
-      <instancedMesh ref={arms} args={[geometries.arm, material, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={torsoMesh} args={[geometries.torso, materials.kit, count]} frustumCulled={false} />
+      <instancedMesh ref={shortsMesh} args={[geometries.shorts, materials.kit, count]} frustumCulled={false} />
+      <instancedMesh ref={shortLegMesh} args={[geometries.shortLeg, materials.kit, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={thighMesh} args={[geometries.thigh, materials.skin, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={calfMesh} args={[geometries.calf, materials.kit, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={sockBandMesh} args={[geometries.sockBand, materials.kit, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={bootMesh} args={[geometries.boot, materials.boot, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={sleeveMesh} args={[geometries.sleeve, materials.kit, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={bicepMesh} args={[geometries.bicep, materials.skin, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={forearmMesh} args={[geometries.forearm, materials.skin, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={handMesh} args={[geometries.hand, materials.skin, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={cuffMesh} args={[geometries.cuff, materials.kit, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={neckMesh} args={[geometries.neck, materials.skin, count]} frustumCulled={false} />
+      <instancedMesh ref={headMesh} args={[geometries.head, materials.skin, count]} frustumCulled={false} />
+      <instancedMesh ref={hairMesh} args={[geometries.hair, materials.hair, count]} frustumCulled={false} />
+      <instancedMesh ref={hairBackMesh} args={[geometries.hairBack, materials.hair, count]} frustumCulled={false} />
+      <instancedMesh ref={earMesh} args={[geometries.ear, materials.skin, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={noseMesh} args={[geometries.nose, materials.skin, count]} frustumCulled={false} />
+      <instancedMesh ref={eyeMesh} args={[geometries.eye, materials.eye, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={collarMesh} args={[geometries.collar, materials.kit, count]} frustumCulled={false} />
 
       {sim.players.map((player, index) => (
         <mesh
           key={player.id}
           ref={(node) => {
+            if (node) node.matrixAutoUpdate = false;
             numberRefs.current[index] = node;
           }}
+          frustumCulled={false}
         >
-          <planeGeometry args={[0.3, 0.38]} />
+          <planeGeometry args={[0.25, 0.32]} />
           <meshBasicMaterial map={numberMaps[index]} transparent toneMapped={false} />
         </mesh>
       ))}
