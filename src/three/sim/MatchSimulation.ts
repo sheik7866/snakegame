@@ -1,0 +1,1440 @@
+import { startingEleven } from '../../data/squads';
+import type { MatchGoal, MatchResult, Side, Team } from '../../types';
+
+/**
+ * MatchSimulation — the 3D match engine.
+ *
+ * Everything is simulated on the XZ plane in metres (x = goal to goal,
+ * z = touchline to touchline, y = height). It owns all 22 players, the ball,
+ * the clock, the score and the restarts; the React Three Fiber scene only
+ * reads this state to draw it.
+ *
+ * It imports nothing from three.js so it can run headless in the test suite.
+ */
+
+export type SimPhase = 'kickoff' | 'playing' | 'goal' | 'restart' | 'halftime' | 'fulltime';
+export type PlayerRole = 'GK' | 'DEF' | 'MID' | 'FWD';
+export type Action = 'pass' | 'shoot' | 'tackle';
+export type SimEventType = 'kick' | 'pass' | 'goal' | 'save' | 'whistle' | 'tackle' | 'card';
+export type RestartKind = 'throw' | 'corner' | 'goalkick' | 'freekick' | 'penalty';
+export type CardType = 'yellow' | 'red';
+
+/** A booking, kept in order so the HUD can flash it and the stats can total it. */
+export interface SimCard {
+  side: Side;
+  number: number;
+  name: string;
+  type: CardType;
+  reason: string;
+  minute: number;
+}
+
+export const FIELD = {
+  halfLength: 52.5,
+  halfWidth: 34,
+  goalHalfWidth: 3.66,
+  goalHeight: 2.44,
+  boxDepth: 16.5,
+  boxHalfWidth: 20.16,
+  goalAreaDepth: 5.5,
+  goalAreaHalfWidth: 9.16,
+  centreCircle: 9.15,
+  ballRadius: 0.22
+};
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
+
+export interface SimPlayer {
+  id: number;
+  side: Side;
+  role: PlayerRole;
+  number: number;
+  name: string;
+  isGK: boolean;
+  /** Formation slot in metres, used as the off-ball reference position. */
+  home: Vec2;
+  pos: Vec2;
+  vel: Vec2;
+  /** Radians; atan2(x, z) so a model built facing +z lines up with rotation.y. */
+  facing: number;
+  stamina: number;
+  tackleAt: number;
+  /** Yellow cards shown in this match; the second one is a red. */
+  yellow: number;
+  /** Sent off in this match and off the pitch. */
+  sentOff: boolean;
+  /** Banned before kick off by a career suspension. */
+  suspended: boolean;
+}
+
+/** A booked or banned player takes no further part in the match. */
+export const isUnavailable = (player: SimPlayer): boolean => player.sentOff || player.suspended;
+
+export interface SimBall {
+  pos: { x: number; y: number; z: number };
+  vel: { x: number; y: number; z: number };
+  owner: number | null;
+  lastTouch: Side | null;
+  /** Id of the last player to touch the ball, used to name the scorer. */
+  lastTouchId: number | null;
+}
+
+export interface SimInput {
+  forward: number;
+  right: number;
+  sprint: boolean;
+}
+
+export interface SimSnapshot {
+  homeGoals: number;
+  awayGoals: number;
+  clock: string;
+  minute: number;
+  half: 1 | 2;
+  phase: SimPhase;
+  message: string;
+  possession: number;
+  shotsHome: number;
+  shotsAway: number;
+  controlledNumber: number;
+  controlledName: string;
+  controlledSide: Side;
+  ballOwnerSide: Side | null;
+  homeYellows: number;
+  awayYellows: number;
+  homeReds: number;
+  awayReds: number;
+  /** Players still on the pitch (11, or fewer after a red card or a ban). */
+  homeMen: number;
+  awayMen: number;
+}
+
+export interface SimOptions {
+  home: Team;
+  away: Team;
+  userSide: Side;
+  halfSeconds?: number;
+  practice?: boolean;
+  /** Career bans: this many outfield players start off the pitch. */
+  homeSuspended?: number;
+  awaySuspended?: number;
+  onFinish?: (result: MatchResult) => void;
+}
+
+const FORMATION: { role: PlayerRole; x: number; z: number }[] = [
+  { role: 'GK', x: 0.04, z: 0.5 },
+  { role: 'DEF', x: 0.21, z: 0.14 },
+  { role: 'DEF', x: 0.17, z: 0.37 },
+  { role: 'DEF', x: 0.17, z: 0.63 },
+  { role: 'DEF', x: 0.21, z: 0.86 },
+  { role: 'MID', x: 0.4, z: 0.26 },
+  { role: 'MID', x: 0.36, z: 0.5 },
+  { role: 'MID', x: 0.4, z: 0.74 },
+  { role: 'FWD', x: 0.63, z: 0.17 },
+  { role: 'FWD', x: 0.68, z: 0.5 },
+  { role: 'FWD', x: 0.63, z: 0.83 }
+];
+
+const NUMBERS = [1, 2, 4, 5, 3, 6, 8, 10, 7, 9, 11];
+
+const clamp = (value: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, value));
+
+const dist2 = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.z - b.z);
+
+const attackDir = (side: Side): number => (side === 'home' ? 1 : -1);
+
+/** The penalty spot is 11 m from the middle of the goal line. */
+export const penaltySpotFor = (side: Side): Vec2 => ({
+  x: attackDir(side) * (FIELD.halfLength - 11),
+  z: 0
+});
+
+/**
+ * Offside position, measured as progress towards the goal being attacked:
+ * the attacker must be in the opposition half, ahead of the ball and beyond
+ * the second-last defender.
+ */
+export const isOffsidePosition = (
+  progress: number,
+  ballProgress: number,
+  secondLastDefender: number
+): boolean =>
+  progress > 0.2 && progress > ballProgress + 0.2 && progress > secondLastDefender + 0.2;
+
+/** Offside line: the second-most advanced defender, counting the goalkeeper. */
+export const secondLastDefenderProgress = (progress: number[]): number => {
+  const sorted = [...progress].sort((a, b) => b - a);
+  return sorted[1] ?? sorted[0] ?? -Infinity;
+};
+
+/** Angle from a direction vector, matching rotation.y for a model facing +z. */
+const angleOf = (x: number, z: number): number => Math.atan2(x, z);
+
+export class MatchSimulation {
+  readonly home: Team;
+  readonly away: Team;
+  readonly userSide: Side;
+  readonly practice: boolean;
+
+  readonly players: SimPlayer[] = [];
+  readonly ball: SimBall = {
+    pos: { x: 0, y: 0.12, z: 0 },
+    vel: { x: 0, y: 0, z: 0 },
+    owner: null,
+    lastTouch: 'home',
+    lastTouchId: null
+  };
+  readonly input: SimInput = { forward: 0, right: 0, sprint: false };
+
+  phase: SimPhase = 'kickoff';
+  message = 'Kick off';
+  half: 1 | 2 = 1;
+  homeGoals = 0;
+  awayGoals = 0;
+  controlledId = 0;
+  paused = false;
+  /** UI bookkeeping: last control id the scene has drawn a marker for. */
+  lastReportedControl = -1;
+
+  private readonly halfSeconds: number;
+  private readonly onFinish?: (result: MatchResult) => void;
+  private readonly events: SimEventType[] = [];
+  private elapsed = 0;
+  private phaseTimer = 1.4;
+  private accumulator = 0;
+  private simTime = 0;
+  private finished = false;
+  private restartInfo: { side: Side; spot: Vec2; kind: RestartKind } | null = null;
+  /** Teammates who were in an offside position when the last pass was played. */
+  private offsideWatch: { side: Side; ids: number[] } | null = null;
+  private offsideLockUntil = 0;
+  private kickoffTaker: number | null = null;
+  private firstKickoff: Side = 'home';
+  private readonly touchLock = new Map<number, number>();
+  private readonly gkSaveAt = new Map<number, number>();
+  private readonly possessionTime: Record<Side, number> = { home: 0, away: 0 };
+  private readonly shots: Record<Side, number> = { home: 0, away: 0 };
+  readonly saves: Record<Side, number> = { home: 0, away: 0 };
+  /** Every card shown, oldest first. */
+  readonly cards: SimCard[] = [];
+  /** Every goal, oldest first, credited to the player who put it in. */
+  readonly goals: MatchGoal[] = [];
+  private readonly cardQueue: SimCard[] = [];
+  private readonly cardTally: Record<Side, { yellow: number; red: number }> = {
+    home: { yellow: 0, red: 0 },
+    away: { yellow: 0, red: 0 }
+  };
+  private nearestRank: Record<Side, number[]> = { home: [], away: [] };
+
+  constructor(options: SimOptions) {
+    this.home = options.home;
+    this.away = options.away;
+    this.userSide = options.userSide;
+    this.practice = options.practice ?? false;
+    this.halfSeconds = options.halfSeconds ?? 120;
+    this.onFinish = options.onFinish;
+
+    let id = 0;
+    const elevens = {
+      home: startingEleven(this.home.id),
+      away: startingEleven(this.away.id)
+    };
+    for (const side of ['home', 'away'] as Side[]) {
+      FORMATION.forEach((slot, index) => {
+        const starter = elevens[side][index];
+        const number = starter?.number ?? NUMBERS[index];
+        // Home attacks +x; the away team is the mirror image of the same shape.
+        const direction = side === 'home' ? 1 : -1;
+        const home = {
+          x: direction * (-FIELD.halfLength + slot.x * FIELD.halfLength * 2),
+          z: -FIELD.halfWidth + slot.z * FIELD.halfWidth * 2
+        };
+        this.players.push({
+          id,
+          side,
+          role: slot.role,
+          number,
+          name:
+            starter?.name ??
+            `${side === 'home' ? this.home.code : this.away.code} #${number}`,
+          isGK: slot.role === 'GK',
+          home,
+          pos: { ...home },
+          vel: { x: 0, z: 0 },
+          facing: side === 'home' ? Math.PI / 2 : -Math.PI / 2,
+          stamina: 1,
+          tackleAt: 0,
+          yellow: 0,
+          sentOff: false,
+          suspended: false
+        });
+        id += 1;
+      });
+    }
+
+    this.applySuspensions('home', options.homeSuspended ?? 0);
+    this.applySuspensions('away', options.awaySuspended ?? 0);
+
+    this.controlledId = this.pickControlled();
+    this.placeForKickoff('home');
+    this.message = 'Kick off';
+  }
+
+  /* ───────────────────────────── public API ───────────────────────────── */
+
+  update(dt: number): void {
+    if (this.paused) return;
+    const step = 1 / 120;
+    this.accumulator = Math.min(this.accumulator + Math.max(0, dt), 0.12);
+    let guard = 0;
+    while (this.accumulator >= step && guard < 24) {
+      this.step(step);
+      this.accumulator -= step;
+      guard += 1;
+    }
+  }
+
+  press(action: Action): void {
+    if (this.paused) return;
+    const owner = this.ballOwner();
+    if (!owner || owner.side !== this.userSide) {
+      if (action === 'tackle') this.attemptTackle(this.userControlled());
+      return;
+    }
+    if (action === 'pass') this.pass(owner);
+    else if (action === 'shoot') this.shoot(owner);
+    else this.attemptTackle(owner);
+  }
+
+  drainEvents(): SimEventType[] {
+    if (this.events.length === 0) return [];
+    return this.events.splice(0, this.events.length);
+  }
+
+  /** Cards shown since the last call, for the HUD flash. */
+  drainCards(): SimCard[] {
+    if (this.cardQueue.length === 0) return [];
+    return this.cardQueue.splice(0, this.cardQueue.length);
+  }
+
+  snapshot(): SimSnapshot {
+    const owner = this.ballOwner();
+    const controlled = this.players[this.controlledId] ?? this.players[0];
+    const total = this.possessionTime.home + this.possessionTime.away;
+    return {
+      homeGoals: this.homeGoals,
+      awayGoals: this.awayGoals,
+      clock: this.practice ? 'Practice' : this.clockLabel(),
+      minute: this.minute(),
+      half: this.half,
+      phase: this.phase,
+      message: this.message,
+      possession: total > 0 ? Math.round((this.possessionTime.home / total) * 100) : 50,
+      shotsHome: this.shots.home,
+      shotsAway: this.shots.away,
+      controlledNumber: controlled?.number ?? 10,
+      controlledName:
+        controlled?.name ?? (controlled?.side === 'away' ? this.away.name : this.home.name),
+      controlledSide: controlled?.side ?? this.userSide,
+      ballOwnerSide: owner?.side ?? null,
+      homeYellows: this.cardTally.home.yellow,
+      awayYellows: this.cardTally.away.yellow,
+      homeReds: this.cardTally.home.red,
+      awayReds: this.cardTally.away.red,
+      homeMen: this.menOnPitch('home'),
+      awayMen: this.menOnPitch('away')
+    };
+  }
+
+  /** Nearest player to a point, ignoring goalkeepers. */
+  nearestOutfield(point: Vec2, side: Side): SimPlayer | null {
+    let best: SimPlayer | null = null;
+    let bestD = Infinity;
+    for (const player of this.players) {
+      if (player.side !== side || player.isGK || isUnavailable(player)) continue;
+      const distance = dist2(player.pos, point);
+      if (distance < bestD) {
+        bestD = distance;
+        best = player;
+      }
+    }
+    return best;
+  }
+
+  /* ───────────────────────────── main step ───────────────────────────── */
+
+  private step(dt: number): void {
+    this.simTime += dt;
+
+    if (this.phase === 'fulltime') return;
+
+    if (this.phase === 'halftime') {
+      this.phaseTimer -= dt;
+      if (this.phaseTimer <= 0) this.beginSecondHalf();
+      return;
+    }
+
+    if (this.phase === 'goal') {
+      this.phaseTimer -= dt;
+      this.ball.vel.x *= 0.9;
+      this.ball.vel.z *= 0.9;
+      this.ball.vel.y = Math.max(0, this.ball.vel.y - 9.81 * dt);
+      this.ball.pos.x += this.ball.vel.x * dt;
+      this.ball.pos.z += this.ball.vel.z * dt;
+      this.ball.pos.y = Math.max(0.12, this.ball.pos.y + this.ball.vel.y * dt);
+      if (this.phaseTimer <= 0) {
+        const conceding: Side = this.lastScorer === 'home' ? 'away' : 'home';
+        this.placeForKickoff(conceding);
+        this.phase = 'kickoff';
+        this.phaseTimer = 1.1;
+        this.message = 'Kick off';
+      }
+      return;
+    }
+
+    if (this.phase === 'kickoff') {
+      this.phaseTimer -= dt;
+      if (this.phaseTimer <= 0) {
+        if (this.kickoffTaker !== null) {
+          this.ball.owner = this.kickoffTaker;
+          this.touchLock.set(this.kickoffTaker, this.simTime + 0.2);
+        }
+        this.phase = 'playing';
+        this.message = '';
+      }
+      return;
+    }
+
+    if (this.phase === 'restart') {
+      this.phaseTimer -= dt;
+      if (this.phaseTimer <= 0) this.takeRestart();
+      return;
+    }
+
+    /* ── clock ── */
+    if (!this.practice) {
+      this.elapsed += dt;
+      if (this.elapsed >= this.halfSeconds) {
+        this.elapsed = this.halfSeconds;
+        this.endHalf();
+        return;
+      }
+    }
+
+    const owner = this.ballOwner();
+    if (owner) this.possessionTime[owner.side] += dt;
+
+    this.refreshNearest();
+    this.updateControlled();
+
+    for (const player of this.players) {
+      if (isUnavailable(player)) continue;
+      if (player.id === this.controlledId && !this.practice) this.driveControlled(player, dt);
+      else if (player.isGK) this.driveGoalkeeper(player, dt);
+      else if (this.ball.owner === player.id) this.driveCarrier(player, dt);
+      else this.driveOffBall(player, dt);
+
+      this.integrate(player, dt);
+    }
+
+    this.updateBall(dt);
+    this.separatePlayers();
+  }
+
+  /* ───────────────────────────── movement ───────────────────────────── */
+
+  private teamSpeed(side: Side): number {
+    const team = side === 'home' ? this.home : this.away;
+    return 0.95 + (team.ratings.midfield - 75) / 320;
+  }
+
+  private driveControlled(player: SimPlayer, dt: number): void {
+    const attack = attackDir(player.side);
+    const dir = {
+      x: this.input.forward * attack,
+      z: this.input.right * attack
+    };
+    const length = Math.hypot(dir.x, dir.z);
+    const sprint = this.input.sprint && player.stamina > 0.05 && length > 0.1;
+    if (sprint) player.stamina = Math.max(0, player.stamina - dt * 0.055);
+    else player.stamina = Math.min(1, player.stamina + dt * 0.09);
+
+    const speed = this.baseSpeed(player, sprint);
+    const accel = length > 0.1 ? 34 : 26;
+    const targetX = length > 0.1 ? (dir.x / length) * speed : 0;
+    const targetZ = length > 0.1 ? (dir.z / length) * speed : 0;
+    player.vel.x += clamp(targetX - player.vel.x, -accel * dt, accel * dt);
+    player.vel.z += clamp(targetZ - player.vel.z, -accel * dt, accel * dt);
+  }
+
+  private baseSpeed(player: SimPlayer, sprint: boolean): number {
+    const team = player.side === 'home' ? this.home : this.away;
+    const quality = this.teamSpeed(player.side) * (0.97 + (team.ratings.attack - 75) / 900);
+    const base = player.isGK ? 5.9 : 7.15;
+    return (sprint ? base * 1.36 : base) * quality;
+  }
+
+  private steer(player: SimPlayer, target: Vec2, sprint: boolean, dt: number): void {
+    const dx = target.x - player.pos.x;
+    const dz = target.z - player.pos.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance < 0.25) {
+      player.vel.x *= 1 - Math.min(1, dt * 8);
+      player.vel.z *= 1 - Math.min(1, dt * 8);
+      return;
+    }
+    const speed = this.baseSpeed(player, sprint && distance > 3 && player.stamina > 0.08);
+    if (sprint && distance > 3 && player.stamina > 0.08) {
+      player.stamina = Math.max(0, player.stamina - dt * 0.04);
+    } else {
+      player.stamina = Math.min(1, player.stamina + dt * 0.06);
+    }
+    // Arrive smoothly rather than overshooting the target.
+    const scale = clamp(distance / 4, 0.25, 1);
+    const targetX = (dx / distance) * speed * scale;
+    const targetZ = (dz / distance) * speed * scale;
+    const accel = 30;
+    player.vel.x += clamp(targetX - player.vel.x, -accel * dt, accel * dt);
+    player.vel.z += clamp(targetZ - player.vel.z, -accel * dt, accel * dt);
+  }
+
+  private integrate(player: SimPlayer, dt: number): void {
+    player.pos.x += player.vel.x * dt;
+    player.pos.z += player.vel.z * dt;
+
+    const margin = 0.8;
+    const minX = -FIELD.halfLength + (player.isGK ? -1.2 : margin);
+    const maxX = FIELD.halfLength + (player.isGK ? 1.2 : -margin);
+    player.pos.x = clamp(player.pos.x, minX, maxX);
+    player.pos.z = clamp(player.pos.z, -FIELD.halfWidth + margin, FIELD.halfWidth - margin);
+
+    const speed = Math.hypot(player.vel.x, player.vel.z);
+    if (speed > 0.5) {
+      const target = angleOf(player.vel.x, player.vel.z);
+      let delta = target - player.facing;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      player.facing += delta * Math.min(1, dt * 14);
+    }
+  }
+
+  /* ───────────────────────────── decisions ───────────────────────────── */
+
+  private refreshNearest(): void {
+    for (const side of ['home', 'away'] as Side[]) {
+      const list = this.players
+        .filter((player) => player.side === side && !player.isGK && !isUnavailable(player))
+        .sort((a, b) => dist2(a.pos, this.ball.pos) - dist2(b.pos, this.ball.pos));
+      this.nearestRank[side] = list.map((player) => player.id);
+    }
+  }
+
+  private updateControlled(): void {
+    const owner = this.ballOwner();
+    if (owner && owner.side === this.userSide && !owner.isGK && !isUnavailable(owner)) {
+      this.controlledId = owner.id;
+      return;
+    }
+    // No possession: hand control to whoever is closest to the ball, so the
+    // player marker always matches the man you would expect to be defending.
+    const best = this.nearestOutfield(this.ball.pos, this.userSide);
+    if (best) this.controlledId = best.id;
+  }
+
+  private driveGoalkeeper(player: SimPlayer, dt: number): void {
+    const goalX = player.side === 'home' ? -FIELD.halfLength : FIELD.halfLength;
+    const inward = goalX < 0 ? 1 : -1;
+    const ballDistance = Math.abs(this.ball.pos.x - goalX);
+    const rush = clamp(1 - ballDistance / 26, 0, 1);
+    const target: Vec2 = {
+      x: goalX + inward * (1.1 + rush * 4.2),
+      z: clamp(this.ball.pos.z * (0.35 + rush * 0.3), -3.2, 3.2)
+    };
+
+    // Come and claim a loose ball inside the six-yard box.
+    const loose = this.ball.owner === null;
+    if (
+      loose &&
+      ballDistance < 12 &&
+      Math.abs(this.ball.pos.z) < 9 &&
+      dist2(player.pos, this.ball.pos) < 2.6 &&
+      this.ball.pos.y < 2.1
+    ) {
+      this.ball.owner = player.id;
+      this.ball.vel = { x: 0, y: 0, z: 0 };
+      this.saves[player.side] += 1;
+      this.emit('save');
+    }
+
+    this.steer(player, target, rush > 0.6, dt);
+  }
+
+  private driveCarrier(player: SimPlayer, dt: number): void {
+    const goalX = attackDir(player.side) * FIELD.halfLength;
+    const distanceToGoal = Math.abs(goalX - player.pos.x);
+    const pressure = this.nearestOpponent(player.pos, player.side);
+    const opponent = pressure.player;
+    const pressureDistance = pressure.distance;
+
+    if (distanceToGoal < 31 && pressureDistance > 1.7) {
+      const team = player.side === 'home' ? this.home : this.away;
+      const rate =
+        clamp((team.ratings.attack - 55) / 90, 0.2, 1.3) * (distanceToGoal < 24 ? 0.55 : 0.25);
+      if (Math.random() < rate * dt) {
+        this.shoot(player);
+        return;
+      }
+    }
+
+    if (pressureDistance < 3.4 && Math.random() < 1.5 * dt) {
+      const target = this.bestPassTarget(player);
+      if (target) {
+        this.pass(player, target);
+        return;
+      }
+    }
+
+    let dirZ = 0;
+    if (opponent && pressureDistance < 7) {
+      dirZ = player.pos.z > opponent.pos.z ? 1 : -1;
+    } else {
+      dirZ = clamp((0 - player.pos.z) / 30, -0.45, 0.45);
+    }
+    const target = {
+      x: goalX - attackDir(player.side) * 2,
+      z: clamp(player.pos.z + dirZ * 14, -26, 26)
+    };
+    this.steer(player, target, pressureDistance > 4, dt);
+  }
+
+  private driveOffBall(player: SimPlayer, dt: number): void {
+    const ball = this.ball;
+    const ownerSide = this.ballOwner()?.side ?? null;
+    const ownSide = player.side;
+    const attack = attackDir(ownSide);
+    const rank = this.nearestRank[ownSide].indexOf(player.id);
+
+    const shape: Vec2 = {
+      x: player.home.x + (ball.pos.x - player.home.x) * 0.24,
+      z: player.home.z + (ball.pos.z - player.home.z) * 0.14
+    };
+    if (ownerSide === ownSide) shape.x += attack * 8;
+    if (ownerSide !== null && ownerSide !== ownSide) shape.x -= attack * 3;
+
+    let target = shape;
+    let sprint = false;
+
+    if (ownerSide === null) {
+      if (rank === 0) {
+        target = { x: ball.pos.x, z: ball.pos.z };
+        sprint = dist2(player.pos, target) > 4;
+      } else if (rank === 1) {
+        target = {
+          x: ball.pos.x - attack * 5,
+          z: ball.pos.z + (player.pos.z > ball.pos.z ? 6 : -6)
+        };
+      }
+    } else if (ownerSide !== ownSide) {
+      if (rank === 0) {
+        target = { x: ball.pos.x, z: ball.pos.z };
+        sprint = true;
+      } else if (rank === 1) {
+        target = {
+          x: ball.pos.x - attack * 3,
+          z: ball.pos.z + (player.pos.z > ball.pos.z ? 3.5 : -3.5)
+        };
+        sprint = dist2(player.pos, target) > 6;
+      }
+      const defender = this.nearestOpponent(shape, ownSide);
+      if (rank > 3 && defender.player && defender.distance > 6) {
+        target = {
+          x: defender.player.pos.x - attack * 4,
+          z: defender.player.pos.z
+        };
+      }
+    } else if (rank < 2) {
+      target = {
+        x: ball.pos.x - attack * 6,
+        z: ball.pos.z + (rank === 0 ? -7 : 7)
+      };
+    } else {
+      target = {
+        x: shape.x + attack * 4,
+        z: shape.z + (player.role === 'FWD' ? (player.home.z > 0 ? 8 : -8) : 0)
+      };
+    }
+
+    this.steer(player, target, sprint, dt);
+
+    // A defender close enough to the carrier lunges in now and then.
+    const owner = this.ballOwner();
+    if (
+      owner &&
+      owner.side !== ownSide &&
+      !owner.isGK &&
+      dist2(player.pos, owner.pos) < 2.2 &&
+      this.simTime > player.tackleAt &&
+      Math.random() < 1.1 * dt
+    ) {
+      this.attemptTackle(player);
+    }
+  }
+
+  /* ───────────────────────────── ball actions ───────────────────────────── */
+
+  private attemptTackle(player: SimPlayer | null): void {
+    if (!player || isUnavailable(player)) return;
+    if (this.simTime < player.tackleAt) return;
+    player.tackleAt = this.simTime + 0.5;
+
+    const owner = this.ballOwner();
+    if (!owner || owner.side === player.side) {
+      this.emit('tackle');
+      return;
+    }
+    if (dist2(player.pos, owner.pos) > 2.8) {
+      this.emit('tackle');
+      return;
+    }
+
+    const mine = player.side === 'home' ? this.home : this.away;
+    const theirs = owner.side === 'home' ? this.home : this.away;
+    const edge = (mine.ratings.defence - theirs.ratings.attack) / 220;
+    const win = clamp(0.52 + edge, 0.25, 0.85);
+    // Lunging in from behind (or from range) risks a foul if the tackle misses.
+    const fromBehind =
+      (player.pos.x - owner.pos.x) * Math.sin(owner.facing) +
+        (player.pos.z - owner.pos.z) * Math.cos(owner.facing) <
+      -0.1;
+    const foulChance = fromBehind ? 0.42 : dist2(player.pos, owner.pos) > 2.1 ? 0.24 : 0.1;
+
+    if (Math.random() < win) {
+      this.ball.owner = player.id;
+      this.touchLock.set(owner.id, this.simTime + 0.4);
+      this.emit('tackle');
+    } else if (Math.random() < foulChance) {
+      this.commitFoul(owner, player, fromBehind, dist2(player.pos, owner.pos) > 2.1);
+    } else {
+      this.releaseBall(player, { x: (Math.random() - 0.5) * 7, y: 1.6, z: (Math.random() - 0.5) * 7 });
+      this.touchLock.set(player.id, this.simTime + 0.35);
+      this.emit('tackle');
+    }
+  }
+
+  private pass(from: SimPlayer, forced?: SimPlayer): void {
+    const target = forced ?? this.bestPassTarget(from);
+    if (!target) {
+      this.shoot(from);
+      return;
+    }
+    const dx = target.pos.x - from.pos.x;
+    const dz = target.pos.z - from.pos.z;
+    const distance = Math.hypot(dx, dz) || 1;
+    const speed = clamp(distance * 1.15, 12, 25);
+    const lead = 0.18;
+    const aimX = target.pos.x + target.vel.x * lead - from.pos.x;
+    const aimZ = target.pos.z + target.vel.z * lead - from.pos.z;
+    const aimLength = Math.hypot(aimX, aimZ) || 1;
+
+    this.releaseBall(from, {
+      x: (aimX / aimLength) * speed,
+      y: 0.9 + distance * 0.03,
+      z: (aimZ / aimLength) * speed
+    });
+    this.touchLock.set(from.id, this.simTime + 0.3);
+    this.emit('pass');
+    this.watchOffside(from);
+  }
+
+  /** Award the free kick (or penalty) and stop play. */
+  private commitFoul(
+    victim: SimPlayer,
+    offender: SimPlayer,
+    fromBehind: boolean,
+    range: boolean
+  ): void {
+    const goalX = attackDir(victim.side) * FIELD.halfLength;
+    const spot = {
+      x: clamp(victim.pos.x, -FIELD.halfLength + 2, FIELD.halfLength - 2),
+      z: clamp(victim.pos.z, -FIELD.halfWidth + 2, FIELD.halfWidth - 2)
+    };
+    const insideBox =
+      Math.abs(goalX - spot.x) <= FIELD.boxDepth && Math.abs(spot.z) <= FIELD.boxHalfWidth;
+    offender.tackleAt = this.simTime + 1;
+    this.ball.owner = null;
+    this.bookFoul(offender, fromBehind, range);
+    if (insideBox) {
+      this.setRestart('Penalty', victim.side, penaltySpotFor(victim.side), 'penalty');
+    } else {
+      this.setRestart('Free kick', victim.side, spot, 'freekick');
+    }
+  }
+
+  /* ───────────────────────────── discipline ───────────────────────────── */
+
+  /** Show a card; a second yellow or a straight red takes the player off. */
+  issueCard(player: SimPlayer, type: CardType, reason: string): void {
+    if (player.isGK || isUnavailable(player)) return;
+    if (type === 'yellow') player.yellow += 1;
+    const sendsOff = type === 'red' || player.yellow >= 2;
+    if (sendsOff) {
+      player.sentOff = true;
+      if (type === 'yellow') reason = 'Second bookable offence';
+      this.sendToTouchline(player);
+      this.touchLock.delete(player.id);
+      this.cardTally[player.side].red += 1;
+      if (this.ball.owner === player.id) this.ball.owner = null;
+    } else {
+      this.cardTally[player.side].yellow += 1;
+    }
+    const card: SimCard = {
+      side: player.side,
+      number: player.number,
+      name: player.name,
+      type: sendsOff ? 'red' : 'yellow',
+      reason,
+      minute: this.minute()
+    };
+    this.cards.push(card);
+    this.cardQueue.push(card);
+    this.emit('card');
+  }
+
+  /** A foul is always a free kick; some are also worth a card. */
+  private bookFoul(offender: SimPlayer, fromBehind: boolean, range: boolean): void {
+    if (offender.isGK) return;
+    if (Math.random() < (fromBehind ? 0.045 : 0.012)) {
+      this.issueCard(offender, 'red', 'Serious foul play');
+      return;
+    }
+    const chance = fromBehind ? 0.5 : range ? 0.38 : 0.3;
+    if (Math.random() < chance) {
+      this.issueCard(
+        offender,
+        'yellow',
+        fromBehind ? 'Late challenge from behind' : 'Late challenge'
+      );
+    }
+  }
+
+  /** Career bans: fill the missing shirts from the least advanced outfielders. */
+  private applySuspensions(side: Side, count: number): void {
+    const missing = clamp(Math.round(count), 0, 4);
+    if (missing <= 0) return;
+    const order = (player: SimPlayer): number =>
+      player.role === 'DEF' ? 0 : player.role === 'MID' ? 1 : 2;
+    this.players
+      .filter((player) => player.side === side && !player.isGK)
+      .sort((a, b) => order(a) - order(b) || a.number - b.number)
+      .slice(0, missing)
+      .forEach((player) => {
+        player.suspended = true;
+        this.sendToTouchline(player);
+      });
+  }
+
+  private sendToTouchline(player: SimPlayer): void {
+    player.vel = { x: 0, z: 0 };
+    player.pos = {
+      x: clamp(player.pos.x, -FIELD.halfLength * 0.45, FIELD.halfLength * 0.45),
+      z: (player.side === 'home' ? -1 : 1) * (FIELD.halfWidth + 4)
+    };
+  }
+
+  private menOnPitch(side: Side): number {
+    return this.players.filter((player) => player.side === side && !isUnavailable(player)).length;
+  }
+
+  /** Flag every attacker who was beyond the defensive line as the pass left the boot. */
+  private watchOffside(from: SimPlayer): void {
+    if (this.simTime < this.offsideLockUntil) return;
+    const attack = attackDir(from.side);
+    const secondLast = secondLastDefenderProgress(
+      this.players
+        .filter((player) => player.side !== from.side)
+        .map((player) => player.pos.x * attack)
+    );
+    const ballProgress = from.pos.x * attack;
+
+    const ids: number[] = [];
+    for (const mate of this.players) {
+      if (mate.side !== from.side || mate.id === from.id || mate.isGK) continue;
+      if (isOffsidePosition(mate.pos.x * attack, ballProgress, secondLast)) ids.push(mate.id);
+    }
+    this.offsideWatch = ids.length > 0 ? { side: from.side, ids } : null;
+  }
+
+  private bestPassTarget(from: SimPlayer): SimPlayer | null {
+    const attack = attackDir(from.side);
+    const aimX = (this.input.forward || this.input.right ? this.input.forward * attack : Math.sin(from.facing)) || 0.001;
+    const aimZ = this.input.forward || this.input.right ? this.input.right * attack : Math.cos(from.facing);
+
+    let best: SimPlayer | null = null;
+    let bestScore = -Infinity;
+
+    for (const mate of this.players) {
+      if (mate.side !== from.side || mate.id === from.id || isUnavailable(mate)) continue;
+      const dx = mate.pos.x - from.pos.x;
+      const dz = mate.pos.z - from.pos.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance < 3 || distance > 45) continue;
+
+      const alignment = (dx * aimX + dz * aimZ) / (distance * Math.hypot(aimX, aimZ) || 1);
+      const forward = (dx * attack) / distance;
+      const opponent = this.nearestOpponent(mate.pos, from.side);
+      let score = alignment * 16 + forward * 6 - Math.abs(distance - 17) * 0.22;
+      score -= Math.max(0, 9 - opponent.distance) * 1.1;
+      score += mate.role === 'FWD' ? 1.5 : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        best = mate;
+      }
+    }
+    return best;
+  }
+
+  private shoot(player: SimPlayer): void {
+    const goalX = attackDir(player.side) * FIELD.halfLength;
+    const distance = Math.hypot(goalX - player.pos.x, player.pos.z);
+    const team = player.side === 'home' ? this.home : this.away;
+
+    const accuracy = clamp(0.42 + team.ratings.attack / 260 - distance / 140, 0.25, 0.82);
+    const targetZ = (Math.random() * 2 - 1) * (FIELD.goalHalfWidth + 1.6) * (1.15 - accuracy * 0.55);
+    const targetY = 0.35 + Math.random() * 1.9;
+    const speed = clamp(27 + team.ratings.attack / 12 - distance * 0.12, 18, 34);
+    const flight = Math.max(0.16, distance / speed);
+
+    const dx = goalX - player.pos.x;
+    const dz = clamp(targetZ, -FIELD.goalHalfWidth - 1.2, FIELD.goalHalfWidth + 1.2) - player.pos.z;
+    const length = Math.hypot(dx, dz) || 1;
+
+    this.releaseBall(player, {
+      x: (dx / length) * speed,
+      y: (targetY - 0.2 + 4.9 * flight * flight) / flight,
+      z: (dz / length) * speed
+    });
+    this.touchLock.set(player.id, this.simTime + 0.35);
+    this.shots[player.side] += 1;
+    this.emit('kick');
+  }
+
+  private releaseBall(from: SimPlayer, velocity: { x: number; y: number; z: number }): void {
+    this.ball.owner = null;
+    this.ball.lastTouch = from.side;
+    this.ball.lastTouchId = from.id;
+    const forwardX = Math.sin(from.facing);
+    const forwardZ = Math.cos(from.facing);
+    this.ball.pos = {
+      x: from.pos.x + forwardX * 0.7,
+      y: 0.24,
+      z: from.pos.z + forwardZ * 0.7
+    };
+    this.ball.vel = velocity;
+  }
+
+  /* ───────────────────────────── ball physics ───────────────────────────── */
+
+  private updateBall(dt: number): void {
+    const owner = this.ballOwner();
+
+    if (owner) {
+      const forwardX = Math.sin(owner.facing);
+      const forwardZ = Math.cos(owner.facing);
+      this.ball.pos.x = owner.pos.x + forwardX * 0.62;
+      this.ball.pos.z = owner.pos.z + forwardZ * 0.62;
+      this.ball.pos.y = 0.16;
+      this.ball.vel = { x: owner.vel.x, y: 0, z: owner.vel.z };
+      this.ball.lastTouch = owner.side;
+      this.ball.lastTouchId = owner.id;
+      return;
+    }
+
+    this.ball.vel.y -= 9.81 * dt;
+    this.ball.pos.x += this.ball.vel.x * dt;
+    this.ball.pos.y += this.ball.vel.y * dt;
+    this.ball.pos.z += this.ball.vel.z * dt;
+
+    if (this.ball.pos.y <= 0.12) {
+      this.ball.pos.y = 0.12;
+      if (this.ball.vel.y < -0.6) this.ball.vel.y = -this.ball.vel.y * 0.48;
+      else this.ball.vel.y = 0;
+      const friction = Math.max(0, 1 - 1.35 * dt);
+      this.ball.vel.x *= friction;
+      this.ball.vel.z *= friction;
+    } else {
+      const drag = Math.max(0, 1 - 0.09 * dt);
+      this.ball.vel.x *= drag;
+      this.ball.vel.z *= drag;
+    }
+
+    this.checkGoal();
+    if (this.phase !== 'playing') return;
+
+    this.checkOutOfPlay();
+    if (this.phase !== 'playing') return;
+
+    this.checkSaves();
+    if (this.phase !== 'playing') return;
+
+    this.checkPickup();
+  }
+
+  private checkGoal(): void {
+    if (Math.abs(this.ball.pos.z) > FIELD.goalHalfWidth || this.ball.pos.y > FIELD.goalHeight) {
+      return;
+    }
+    if (this.ball.pos.x > FIELD.halfLength) this.registerGoal('home');
+    else if (this.ball.pos.x < -FIELD.halfLength) this.registerGoal('away');
+  }
+
+  private registerGoal(scorer: Side): void {
+    if (this.phase === 'goal' || this.phase === 'fulltime') return;
+    this.offsideWatch = null;
+    if (scorer === 'home') this.homeGoals += 1;
+    else this.awayGoals += 1;
+    this.lastScorer = scorer;
+    const toucher =
+      this.ball.lastTouchId === null ? null : this.players[this.ball.lastTouchId] ?? null;
+    this.goals.push({
+      side: scorer,
+      number: toucher?.number ?? 0,
+      name: toucher?.name,
+      minute: this.minute(),
+      ownGoal: toucher ? toucher.side !== scorer : false
+    });
+    this.ball.owner = null;
+    this.ball.vel.x *= 0.12;
+    this.ball.vel.z *= 0.12;
+    this.phase = 'goal';
+    this.phaseTimer = 2.2;
+    this.message = 'GOAL!';
+    this.emit('goal');
+  }
+
+  private lastScorer: Side = 'home';
+
+  private checkOutOfPlay(): void {
+    const ball = this.ball;
+    if (Math.abs(ball.pos.z) > FIELD.halfWidth) {
+      const side: Side = ball.lastTouch === 'home' ? 'away' : 'home';
+      this.setRestart(
+        'Throw in',
+        side,
+        {
+          x: clamp(ball.pos.x, -FIELD.halfLength + 2, FIELD.halfLength - 2),
+          z: ball.pos.z > 0 ? FIELD.halfWidth - 1 : -FIELD.halfWidth + 1
+        },
+        'throw'
+      );
+      return;
+    }
+
+    if (Math.abs(ball.pos.x) > FIELD.halfLength) {
+      const attacking: Side = ball.pos.x > 0 ? 'home' : 'away';
+      const defending: Side = attacking === 'home' ? 'away' : 'home';
+      const defendingGoalX = attacking === 'home' ? FIELD.halfLength : -FIELD.halfLength;
+
+      if (ball.lastTouch === defending) {
+        // Corner to the attacking side.
+        this.setRestart(
+          'Corner',
+          attacking,
+          {
+            x: defendingGoalX - Math.sign(defendingGoalX) * 1.4,
+            z: ball.pos.z > 0 ? FIELD.halfWidth - 1 : -FIELD.halfWidth + 1
+          },
+          'corner'
+        );
+      } else {
+        this.setRestart(
+          'Goal kick',
+          defending,
+          {
+            x: defendingGoalX - Math.sign(defendingGoalX) * 6,
+            z: (ball.pos.z > 0 ? 1 : -1) * 6
+          },
+          'goalkick'
+        );
+      }
+    }
+  }
+
+  private checkSaves(): void {
+    const ball = this.ball;
+    if (ball.owner !== null) return;
+    const speed = Math.hypot(ball.vel.x, ball.vel.y, ball.vel.z);
+    if (speed < 5) return;
+
+    for (const keeper of this.players) {
+      if (!keeper.isGK || isUnavailable(keeper)) continue;
+      const goalX = keeper.side === 'home' ? -FIELD.halfLength : FIELD.halfLength;
+      const headingAtGoal = Math.sign(ball.vel.x) === Math.sign(goalX) && Math.abs(ball.vel.x) > 3;
+      if (!headingAtGoal) continue;
+      if (ball.pos.y > 2.6) continue;
+
+      const distance = dist2(keeper.pos, ball.pos);
+      const reach = 1.9 + Math.max(0, 0.4 - Math.abs(ball.pos.x - goalX) / 200);
+      if (distance > reach || this.simTime < (this.gkSaveAt.get(keeper.id) ?? 0)) continue;
+
+      const team = keeper.side === 'home' ? this.home : this.away;
+      const chance = clamp(0.4 + (team.ratings.goalkeeper - 70) / 170, 0.3, 0.85);
+      this.gkSaveAt.set(keeper.id, this.simTime + 0.9);
+
+      if (Math.random() < chance) {
+        this.ball.vel = {
+          x: -ball.vel.x * 0.35,
+          y: 2.4,
+          z: ball.vel.z * 0.4 + (Math.random() - 0.5) * 5
+        };
+        this.ball.lastTouch = keeper.side;
+        this.ball.lastTouchId = keeper.id;
+        this.saves[keeper.side] += 1;
+        this.emit('save');
+      } else {
+        // Beaten: let the shot run its course.
+        this.gkSaveAt.set(keeper.id, this.simTime + 0.4);
+      }
+      return;
+    }
+  }
+
+  private checkPickup(): void {
+    const ball = this.ball;
+    if (ball.pos.y > 1.75) return;
+    const speed = Math.hypot(ball.vel.x, ball.vel.y, ball.vel.z);
+    if (speed > 19) return;
+
+    let best: SimPlayer | null = null;
+    let bestDistance = Infinity;
+    for (const player of this.players) {
+      if (isUnavailable(player)) continue;
+      if ((this.touchLock.get(player.id) ?? 0) > this.simTime) continue;
+      const reach = player.isGK ? 2.4 : 1.35;
+      const distance = dist2(player.pos, ball.pos);
+      if (distance < reach && distance < bestDistance) {
+        best = player;
+        bestDistance = distance;
+      }
+    }
+    if (!best) return;
+
+    const watch = this.offsideWatch;
+    if (watch) {
+      this.offsideWatch = null;
+      if (watch.side === best.side && watch.ids.includes(best.id)) {
+        this.setRestart(
+          'Offside',
+          best.side === 'home' ? 'away' : 'home',
+          {
+            x: clamp(best.pos.x, -FIELD.halfLength + 2, FIELD.halfLength - 2),
+            z: clamp(best.pos.z, -FIELD.halfWidth + 2, FIELD.halfWidth - 2)
+          },
+          'freekick'
+        );
+        return;
+      }
+    }
+
+    this.ball.owner = best.id;
+    this.ball.vel = { x: 0, y: 0, z: 0 };
+    this.ball.lastTouch = best.side;
+    this.ball.lastTouchId = best.id;
+  }
+
+  /* ───────────────────────────── restarts & phases ───────────────────────────── */
+
+  private setRestart(label: string, side: Side, spot: Vec2, kind: RestartKind = 'throw'): void {
+    this.phase = 'restart';
+    this.phaseTimer = kind === 'penalty' ? 1.6 : 1.15;
+    this.message = label;
+    this.restartInfo = { side, spot, kind };
+    this.offsideWatch = null;
+    // There is no offside from a throw-in, corner or goal kick.
+    if (kind === 'throw' || kind === 'corner' || kind === 'goalkick') {
+      this.offsideLockUntil = this.simTime + 2;
+    }
+    this.ball.owner = null;
+    this.ball.pos = { x: spot.x, y: 0.12, z: spot.z };
+    this.ball.vel = { x: 0, y: 0, z: 0 };
+    this.ball.lastTouch = side;
+    this.ball.lastTouchId = null;
+    this.emit('whistle');
+  }
+
+  private takeRestart(): void {
+    const info = this.restartInfo;
+    this.restartInfo = null;
+    if (!info) {
+      this.phase = 'playing';
+      this.message = '';
+      return;
+    }
+    const taker = this.nearestOutfield(info.spot, info.side);
+    if (taker && info.kind === 'penalty') {
+      this.setupPenalty(info.side, info.spot, taker);
+    } else if (taker && info.kind === 'freekick') {
+      this.setupFreeKick(info.side, info.spot, taker);
+    } else if (taker) {
+      const inward = info.spot.z > 0 ? -0.9 : 0.9;
+      taker.pos = { x: info.spot.x, z: clamp(info.spot.z + inward, -FIELD.halfWidth + 1, FIELD.halfWidth - 1) };
+      taker.vel = { x: 0, z: 0 };
+      this.ball.pos = { x: taker.pos.x, y: 0.16, z: taker.pos.z };
+      this.ball.owner = taker.id;
+      this.ball.vel = { x: 0, y: 0, z: 0 };
+    }
+    this.phase = 'playing';
+    this.message = '';
+  }
+
+  /** Free kick: taker over the ball and a defensive wall 9.15 m back. */
+  private setupFreeKick(side: Side, spot: Vec2, taker: SimPlayer): void {
+    const goalX = attackDir(side) * FIELD.halfLength;
+    const dx = goalX - spot.x;
+    const dz = -spot.z;
+    const distance = Math.hypot(dx, dz) || 1;
+    const ux = dx / distance;
+    const uz = dz / distance;
+
+    taker.pos = {
+      x: clamp(spot.x - ux * 0.9, -FIELD.halfLength + 1, FIELD.halfLength - 1),
+      z: clamp(spot.z - uz * 0.9, -FIELD.halfWidth + 1, FIELD.halfWidth - 1)
+    };
+    taker.vel = { x: 0, z: 0 };
+    taker.facing = angleOf(ux, uz);
+    this.ball.pos = { x: spot.x, y: 0.16, z: spot.z };
+    this.ball.owner = taker.id;
+    this.ball.vel = { x: 0, y: 0, z: 0 };
+    this.ball.lastTouch = side;
+    this.ball.lastTouchId = taker.id;
+
+    if (distance > 34 || distance < 6) return;
+
+    const wallCentre = { x: spot.x + ux * 9.15, z: spot.z + uz * 9.15 };
+    const acrossX = -uz;
+    const acrossZ = ux;
+    const wall = this.players
+      .filter((player) => player.side !== side && !player.isGK && !isUnavailable(player))
+      .sort((a, b) => dist2(a.pos, wallCentre) - dist2(b.pos, wallCentre))
+      .slice(0, 4);
+    wall.forEach((defender, index) => {
+      const offset = (index - (wall.length - 1) / 2) * 1.1;
+      defender.pos = {
+        x: clamp(wallCentre.x + acrossX * offset, -FIELD.halfLength + 1, FIELD.halfLength - 1),
+        z: clamp(wallCentre.z + acrossZ * offset, -FIELD.halfWidth + 1, FIELD.halfWidth - 1)
+      };
+      defender.vel = { x: 0, z: 0 };
+      defender.facing = angleOf(spot.x - defender.pos.x, spot.z - defender.pos.z);
+    });
+
+    for (const player of this.players) {
+      if (player.side === side || player.isGK || wall.includes(player) || isUnavailable(player)) {
+        continue;
+      }
+      const away = dist2(player.pos, spot);
+      if (away >= 9.2) continue;
+      const ax = player.pos.x - spot.x || 0;
+      const az = player.pos.z - spot.z || 1;
+      const length = Math.hypot(ax, az) || 1;
+      player.pos = {
+        x: clamp(spot.x + (ax / length) * 9.2, -FIELD.halfLength + 1, FIELD.halfLength - 1),
+        z: clamp(spot.z + (az / length) * 9.2, -FIELD.halfWidth + 1, FIELD.halfWidth - 1)
+      };
+      player.vel = { x: 0, z: 0 };
+    }
+  }
+
+  /** Penalty: taker on the spot, keeper on the line, everyone else outside the box. */
+  private setupPenalty(side: Side, spot: Vec2, taker: SimPlayer): void {
+    const goalX = attackDir(side) * FIELD.halfLength;
+    const outward = attackDir(side);
+    const keeper = this.players.find((player) => player.side !== side && player.isGK);
+
+    if (keeper) {
+      keeper.pos = { x: goalX - outward * 0.3, z: 0 };
+      keeper.vel = { x: 0, z: 0 };
+      keeper.facing = angleOf(spot.x - keeper.pos.x, spot.z - keeper.pos.z);
+    }
+
+    const lineX = goalX - outward * (FIELD.boxDepth + 1.5);
+    let index = 0;
+    for (const player of this.players) {
+      if (player === taker || player === keeper || isUnavailable(player)) continue;
+      const row = Math.floor(index / 2);
+      const offset = index % 2 === 0 ? -1 : 1;
+      player.pos = {
+        x: clamp(lineX - outward * (row % 3) * 2.4, -FIELD.halfLength + 1, FIELD.halfLength - 1),
+        z: clamp(offset * (6 + row * 2.6), -FIELD.halfWidth + 2, FIELD.halfWidth - 2)
+      };
+      player.vel = { x: 0, z: 0 };
+      player.facing = angleOf(spot.x - player.pos.x, spot.z - player.pos.z);
+      index += 1;
+    }
+
+    taker.pos = { x: spot.x - outward * 1.1, z: spot.z };
+    taker.vel = { x: 0, z: 0 };
+    taker.facing = angleOf(goalX - spot.x, 0);
+    this.ball.pos = { x: spot.x, y: 0.16, z: spot.z };
+    this.ball.owner = taker.id;
+    this.ball.vel = { x: 0, y: 0, z: 0 };
+    this.ball.lastTouch = side;
+  }
+
+  private placeForKickoff(side: Side): void {
+    this.offsideWatch = null;
+    this.kickoffTaker = null;
+    for (const player of this.players) {
+      if (isUnavailable(player)) {
+        this.sendToTouchline(player);
+        continue;
+      }
+      player.pos = { x: player.home.x, z: player.home.z };
+      player.vel = { x: 0, z: 0 };
+      player.facing = player.side === 'home' ? Math.PI / 2 : -Math.PI / 2;
+      player.stamina = Math.min(1, player.stamina + 0.35);
+    }
+    const taker = this.players.find(
+      (player) => player.side === side && player.role === 'FWD' && !isUnavailable(player)
+    );
+    if (taker) {
+      taker.pos = { x: side === 'home' ? -1.2 : 1.2, z: 0 };
+      taker.facing = side === 'home' ? Math.PI / 2 : -Math.PI / 2;
+      this.kickoffTaker = taker.id;
+    }
+    const partner = this.players.find(
+      (player) =>
+        player.side === side &&
+        player.role === 'FWD' &&
+        player.id !== taker?.id &&
+        !isUnavailable(player)
+    );
+    if (partner) partner.pos = { x: side === 'home' ? -3.4 : 3.4, z: 2.2 };
+
+    this.ball.owner = null;
+    this.ball.pos = { x: 0, y: 0.12, z: 0 };
+    this.ball.vel = { x: 0, y: 0, z: 0 };
+    this.ball.lastTouch = side;
+    this.ball.lastTouchId = null;
+    this.controlledId = this.pickControlled();
+  }
+
+  private pickControlled(): number {
+    const best = this.nearestOutfield({ x: 0, z: 0 }, this.userSide);
+    return best ? best.id : 0;
+  }
+
+  private endHalf(): void {
+    if (this.half === 1) {
+      this.half = 2;
+      this.phase = 'halftime';
+      this.phaseTimer = 2.6;
+      this.message = 'Half time';
+      this.emit('whistle');
+      return;
+    }
+    this.finish();
+  }
+
+  private beginSecondHalf(): void {
+    this.elapsed = 0;
+    this.placeForKickoff(this.firstKickoff === 'home' ? 'away' : 'home');
+    this.phase = 'kickoff';
+    this.phaseTimer = 1.2;
+    this.message = 'Second half';
+  }
+
+  private finish(): void {
+    if (this.finished) return;
+    this.finished = true;
+    this.phase = 'fulltime';
+    this.message = 'Full time';
+    this.offsideWatch = null;
+    this.ball.owner = null;
+    this.ball.vel = { x: 0, y: 0, z: 0 };
+    this.emit('whistle');
+
+    const total = this.possessionTime.home + this.possessionTime.away;
+    const result: MatchResult = {
+      homeGoals: this.homeGoals,
+      awayGoals: this.awayGoals,
+      winner: this.homeGoals > this.awayGoals ? 'home' : this.awayGoals > this.homeGoals ? 'away' : 'draw',
+      homePossession: total > 0 ? Math.round((this.possessionTime.home / total) * 100) : 50,
+      homeShots: this.shots.home,
+      awayShots: this.shots.away,
+      homeYellows: this.cardTally.home.yellow,
+      awayYellows: this.cardTally.away.yellow,
+      homeReds: this.cardTally.home.red,
+      awayReds: this.cardTally.away.red,
+      homeMen: this.menOnPitch('home'),
+      awayMen: this.menOnPitch('away'),
+      goals: this.goals.map((goal) => ({ ...goal })),
+      cards: this.cards.map((card) => ({ ...card }))
+    };
+    this.onFinish?.(result);
+  }
+
+  /* ───────────────────────────── helpers ───────────────────────────── */
+
+  private ballOwner(): SimPlayer | null {
+    const owner = this.ball.owner === null ? null : this.players[this.ball.owner] ?? null;
+    return owner && !isUnavailable(owner) ? owner : null;
+  }
+
+  private userControlled(): SimPlayer | null {
+    return this.players[this.controlledId] ?? null;
+  }
+
+  private nearestOpponent(point: Vec2, side: Side): { player: SimPlayer | null; distance: number } {
+    let best: SimPlayer | null = null;
+    let bestDistance = Infinity;
+    for (const player of this.players) {
+      if (player.side === side) continue;
+      const distance = dist2(player.pos, point);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = player;
+      }
+    }
+    return { player: best, distance: bestDistance };
+  }
+
+  private separatePlayers(): void {
+    for (let i = 0; i < this.players.length; i += 1) {
+      for (let j = i + 1; j < this.players.length; j += 1) {
+        const a = this.players[i];
+        const b = this.players[j];
+        if (isUnavailable(a) || isUnavailable(b)) continue;
+        const dx = b.pos.x - a.pos.x;
+        const dz = b.pos.z - a.pos.z;
+        const distance = Math.hypot(dx, dz);
+        const minimum = a.isGK || b.isGK ? 1.1 : 1.35;
+        if (distance > 0.001 && distance < minimum) {
+          const push = (minimum - distance) * 0.5;
+          a.pos.x -= (dx / distance) * push;
+          a.pos.z -= (dz / distance) * push;
+          b.pos.x += (dx / distance) * push;
+          b.pos.z += (dz / distance) * push;
+        }
+      }
+    }
+  }
+
+  private emit(event: SimEventType): void {
+    this.events.push(event);
+    if (this.events.length > 24) this.events.shift();
+  }
+
+  private minute(): number {
+    if (this.practice) return 0;
+    const progress = clamp(this.elapsed / this.halfSeconds, 0, 1);
+    return Math.floor(this.half === 1 ? progress * 45 : 45 + progress * 45);
+  }
+
+  private clockLabel(): string {
+    return `${this.minute()}'`;
+  }
+
+}
