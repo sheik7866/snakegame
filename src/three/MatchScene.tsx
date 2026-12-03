@@ -16,13 +16,17 @@ interface MatchSceneProps {
   sim: MatchSimulation;
   zoom: number;
   quality: Quality;
+  /** Touchline camera instead of the follow camera. */
+  sideline?: boolean;
   /** Bumped by the simulation when a substitute takes a shirt. */
   revision?: number;
 }
 
 function SimulationDriver({ sim }: { sim: MatchSimulation }) {
   useFrame((_, delta) => {
-    sim.update(Math.min(delta, 0.05));
+    // Keep match time tied to real time even when the renderer is slow: the
+    // engine catches up with fixed steps instead of running in slow motion.
+    sim.update(Math.min(delta, 0.5));
   });
   return null;
 }
@@ -43,7 +47,7 @@ function ControlWatcher({
   return null;
 }
 
-export function MatchScene({ sim, zoom, quality, revision = 0 }: MatchSceneProps) {
+export function MatchScene({ sim, zoom, quality, revision = 0, sideline = false }: MatchSceneProps) {
   const kits = useMemo(() => resolveKits(sim.home, sim.away), [sim.home, sim.away]);
   const [controlledId, setControlledId] = useState(sim.controlledId);
   // Contact shadows rather than a shadow-map pass: much cheaper on modest GPUs.
@@ -85,7 +89,7 @@ export function MatchScene({ sim, zoom, quality, revision = 0 }: MatchSceneProps
       <Players sim={sim} kits={kits} controlledId={controlledId} revision={revision} />
 
       <Ball ball={sim.ball} shadows={shadows} />
-      <CameraRig sim={sim} zoom={zoom} />
+      <CameraRig sim={sim} zoom={zoom} sideline={sideline} />
     </Canvas>
   );
 }

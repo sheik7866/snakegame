@@ -1,8 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioManager } from '../audio/AudioManager';
 import type { MatchResult, Side, Team } from '../types';
+import { squadFor } from '../data/squads';
+import { ratingTone, ratingsFor } from '../data/playerRatings';
 import { Flag } from './Flag';
 import { MatchReport } from './MatchReport';
+import { PlayerPortrait } from './PlayerPortrait';
 import { MatchScene, type Quality } from '../three/MatchScene';
 import {
   FIELD,
@@ -51,6 +54,7 @@ export function MatchScreen({
   const [paused, setPaused] = useState(false);
   const [intro, setIntro] = useState(true);
   const [zoom, setZoom] = useState(initialZoom);
+  const [sideline, setSideline] = useState(false);
   const [card, setCard] = useState<SimCard | null>(null);
   const [subsOpen, setSubsOpen] = useState(false);
   const [outNumber, setOutNumber] = useState<number | null>(null);
@@ -163,44 +167,82 @@ export function MatchScreen({
     return () => window.removeEventListener('wc26:orientation', onOrientation);
   }, [setPausedBoth]);
 
-  /* Keyboard. */
+  /* Keyboard, plus a reset when the window or tab loses focus. */
   useEffect(() => {
+    // Track held keys instead of setting and clearing each direction: holding
+    // W and releasing S must not stop the run.
+    const held = new Set<string>();
+    const applyMovement = () => {
+      const forward =
+        (held.has('w') || held.has('arrowup') ? 1 : 0) -
+        (held.has('s') || held.has('arrowdown') ? 1 : 0);
+      const right =
+        (held.has('d') || held.has('arrowright') ? 1 : 0) -
+        (held.has('a') || held.has('arrowleft') ? 1 : 0);
+      sim.input.forward = forward;
+      sim.input.right = right;
+    };
+    const reset = () => {
+      held.clear();
+      sim.clearInput();
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) {
         event.preventDefault();
       }
-      if (key === 'w' || key === 'arrowup') sim.input.forward = 1;
-      if (key === 's' || key === 'arrowdown') sim.input.forward = -1;
-      if (key === 'a' || key === 'arrowleft') sim.input.right = -1;
-      if (key === 'd' || key === 'arrowright') sim.input.right = 1;
+      if (pausedRef.current) {
+        if (event.repeat) return;
+        if (key === 'p' || key === 'escape') setPausedBoth(false);
+        else if (key === '[') setZoom((value) => Math.max(0, value - 0.1));
+        else if (key === ']') setZoom((value) => Math.min(1, value + 0.1));
+        return;
+      }
+      if (
+        key === 'w' ||
+        key === 'arrowup' ||
+        key === 's' ||
+        key === 'arrowdown' ||
+        key === 'a' ||
+        key === 'arrowleft' ||
+        key === 'd' ||
+        key === 'arrowright'
+      ) {
+        held.add(key);
+        applyMovement();
+      }
       if (key === 'shift') sim.input.sprint = true;
       if (event.repeat) return;
 
       if (key === 'j') sim.press('shoot');
       else if (key === ' ') sim.press('pass');
       else if (key === 'k') sim.press('tackle');
-      else if (key === 'p' || key === 'escape') setPausedBoth(!pausedRef.current);
+      else if (key === 'p' || key === 'escape') setPausedBoth(true);
       else if (key === '[') setZoom((value) => Math.max(0, value - 0.1));
       else if (key === ']') setZoom((value) => Math.min(1, value + 0.1));
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
-      if (key === 'w' || key === 'arrowup' || key === 's' || key === 'arrowdown') {
-        sim.input.forward = 0;
-      }
-      if (key === 'a' || key === 'arrowleft' || key === 'd' || key === 'arrowright') {
-        sim.input.right = 0;
-      }
+      held.delete(key);
+      applyMovement();
       if (key === 'shift') sim.input.sprint = false;
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) reset();
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', reset);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', reset);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [sim, setPausedBoth]);
 
@@ -219,6 +261,14 @@ export function MatchScreen({
   const onPitch = sim.players.filter(
     (player) => player.side === userSide && !player.sentOff && !player.suspended
   );
+  const userSquad = useMemo(() => squadFor(userTeam.id), [userTeam.id]);
+  const controlledPlayer =
+    userSquad.find((player) => player.number === snapshot.controlledNumber) ?? null;
+  const controlledRatings = controlledPlayer ? ratingsFor(userTeam, controlledPlayer) : null;
+  const overallOf = (number: number) => {
+    const player = userSquad.find((entry) => entry.number === number);
+    return player ? ratingsFor(userTeam, player).overall : null;
+  };
   const outgoing =
     outNumber === null ? null : onPitch.find((player) => player.number === outNumber) ?? null;
   const incoming =
@@ -260,7 +310,13 @@ export function MatchScreen({
   return (
     <div className={`match-screen ${practice ? 'is-practice' : ''}`}>
       <div className="pitch-wrap pitch-wrap-3d" onWheel={onWheel}>
-        <Scene sim={sim} zoom={zoom} quality={quality} revision={sim.squadVersion} />
+        <Scene
+          sim={sim}
+          zoom={zoom}
+          quality={quality}
+          revision={sim.squadVersion}
+          sideline={sideline}
+        />
 
         <div className="match-topbar">
           {!intro && !result && (
@@ -385,12 +441,30 @@ export function MatchScreen({
                 </span>
               </div>
 
-              <p className="pause-player">
-                Controlling{' '}
-                <strong>
-                  #{snapshot.controlledNumber} · {snapshot.controlledName}
-                </strong>
-              </p>
+              <div className="pause-player">
+                {controlledPlayer ? (
+                  <PlayerPortrait
+                    team={userTeam}
+                    player={controlledPlayer}
+                    size={48}
+                    expression="focused"
+                  />
+                ) : null}
+                <div className="pause-player-meta">
+                  <span>Controlling</span>
+                  <strong>
+                    #{snapshot.controlledNumber} · {snapshot.controlledName}
+                  </strong>
+                  {controlledRatings ? (
+                    <small>
+                      {controlledPlayer ? `${controlledPlayer.role} · ` : ''}
+                      <b style={{ color: ratingTone(controlledRatings.overall) }}>
+                        {controlledRatings.overall} OVR
+                      </b>
+                    </small>
+                  ) : null}
+                </div>
+              </div>
 
               <div className="pause-zoom">
                 <button
@@ -407,6 +481,26 @@ export function MatchScreen({
                   aria-label="Zoom in"
                 >
                   +
+                </button>
+              </div>
+
+              <div className="pause-views" role="group" aria-label="Camera angle">
+                <span>Angle</span>
+                <button
+                  type="button"
+                  className={sideline ? '' : 'is-active'}
+                  aria-pressed={!sideline}
+                  onClick={() => setSideline(false)}
+                >
+                  Follow
+                </button>
+                <button
+                  type="button"
+                  className={sideline ? 'is-active' : ''}
+                  aria-pressed={sideline}
+                  onClick={() => setSideline(true)}
+                >
+                  Sideline
                 </button>
               </div>
 
@@ -428,7 +522,7 @@ export function MatchScreen({
               </div>
 
               <p className="pause-hint">
-                WASD move · Space pass · J shoot · K tackle · Shift sprint · [ ] zoom
+                WASD move · Space pass · J shoot · K defend · Shift sprint · [ ] zoom
               </p>
             </div>
           </div>
@@ -447,44 +541,74 @@ export function MatchScreen({
                 <section>
                   <h3>On the pitch</h3>
                   <ul className="subs-list">
-                    {onPitch.map((player) => (
-                      <li key={player.id}>
-                        <button
-                          type="button"
-                          className={outNumber === player.number ? 'is-selected' : ''}
-                          aria-pressed={outNumber === player.number}
-                          onClick={() =>
-                            setOutNumber(outNumber === player.number ? null : player.number)
-                          }
-                        >
-                          <span className="subs-shirt">{player.number}</span>
-                          <span className="subs-name">{player.name}</span>
-                          <span className="subs-role">{player.role}</span>
-                        </button>
-                      </li>
-                    ))}
+                    {onPitch.map((player) => {
+                      const rating = overallOf(player.number);
+                      return (
+                        <li key={player.id}>
+                          <button
+                            type="button"
+                            className={outNumber === player.number ? 'is-selected' : ''}
+                            aria-pressed={outNumber === player.number}
+                            onClick={() =>
+                              setOutNumber(outNumber === player.number ? null : player.number)
+                            }
+                          >
+                            <PlayerPortrait
+                              team={userTeam}
+                              player={player}
+                              size={28}
+                              showNumber
+                              expression={
+                                player.number === snapshot.controlledNumber ? 'focused' : 'neutral'
+                              }
+                            />
+                            <span className="subs-name">{player.name}</span>
+                            {rating != null ? (
+                              <span className="subs-rating" style={{ color: ratingTone(rating) }}>
+                                {rating}
+                              </span>
+                            ) : null}
+                            <span className="subs-role">{player.role}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </section>
 
                 <section>
                   <h3>Bench</h3>
                   <ul className="subs-list">
-                    {bench.map((player) => (
-                      <li key={player.number}>
-                        <button
-                          type="button"
-                          className={inNumber === player.number ? 'is-selected' : ''}
-                          aria-pressed={inNumber === player.number}
-                          onClick={() =>
-                            setInNumber(inNumber === player.number ? null : player.number)
-                          }
-                        >
-                          <span className="subs-shirt">{player.number}</span>
-                          <span className="subs-name">{player.name}</span>
-                          <span className="subs-role">{player.role}</span>
-                        </button>
-                      </li>
-                    ))}
+                    {bench.map((player) => {
+                      const rating = overallOf(player.number);
+                      return (
+                        <li key={player.number}>
+                          <button
+                            type="button"
+                            className={inNumber === player.number ? 'is-selected' : ''}
+                            aria-pressed={inNumber === player.number}
+                            onClick={() =>
+                              setInNumber(inNumber === player.number ? null : player.number)
+                            }
+                          >
+                            <PlayerPortrait
+                              team={userTeam}
+                              player={player}
+                              size={28}
+                              showNumber
+                              expression="neutral"
+                            />
+                            <span className="subs-name">{player.name}</span>
+                            {rating != null ? (
+                              <span className="subs-rating" style={{ color: ratingTone(rating) }}>
+                                {rating}
+                              </span>
+                            ) : null}
+                            <span className="subs-role">{player.role}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
                     {bench.length === 0 && (
                       <li className="subs-empty">No players left on the bench.</li>
                     )}
@@ -533,6 +657,11 @@ function TouchControls({ sim }: { sim: MatchSimulation }) {
   const padRef = useRef<HTMLDivElement | null>(null);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const active = useRef(false);
+  const pointerId = useRef<number | null>(null);
+
+  // Pausing or finishing the match removes the overlay; make sure the player
+  // is not left running (or sprinting) by a finger that never sent pointerup.
+  useEffect(() => () => sim.clearInput(), [sim]);
 
   const move = (clientX: number, clientY: number) => {
     const pad = padRef.current;
@@ -553,7 +682,9 @@ function TouchControls({ sim }: { sim: MatchSimulation }) {
     sim.input.forward = Math.abs(dy) > max * 0.22 ? -dy / max : 0;
   };
 
-  const release = () => {
+  const release = (event?: React.PointerEvent<HTMLDivElement>) => {
+    if (event && pointerId.current !== null && event.pointerId !== pointerId.current) return;
+    pointerId.current = null;
     active.current = false;
     setKnob({ x: 0, y: 0 });
     sim.input.right = 0;
@@ -561,20 +692,25 @@ function TouchControls({ sim }: { sim: MatchSimulation }) {
   };
 
   return (
-    <div className="touch-controls">
+    <div className="touch-controls" onContextMenu={(event) => event.preventDefault()}>
       <div
         className="stick"
         ref={padRef}
         onPointerDown={(event) => {
+          if (pointerId.current !== null) return;
+          pointerId.current = event.pointerId;
           active.current = true;
           event.currentTarget.setPointerCapture(event.pointerId);
           move(event.clientX, event.clientY);
         }}
         onPointerMove={(event) => {
-          if (active.current) move(event.clientX, event.clientY);
+          if (active.current && event.pointerId === pointerId.current) {
+            move(event.clientX, event.clientY);
+          }
         }}
         onPointerUp={release}
         onPointerCancel={release}
+        onLostPointerCapture={release}
       >
         <span className="stick-mark is-up">▲</span>
         <span className="stick-mark is-right">▶</span>
@@ -588,16 +724,17 @@ function TouchControls({ sim }: { sim: MatchSimulation }) {
           type="button"
           className="match-action is-sprint"
           aria-label="Sprint"
-          onPointerDown={() => {
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
             sim.input.sprint = true;
           }}
           onPointerUp={() => {
             sim.input.sprint = false;
           }}
-          onPointerLeave={() => {
+          onPointerCancel={() => {
             sim.input.sprint = false;
           }}
-          onPointerCancel={() => {
+          onLostPointerCapture={() => {
             sim.input.sprint = false;
           }}
         >
@@ -607,11 +744,12 @@ function TouchControls({ sim }: { sim: MatchSimulation }) {
         <button
           type="button"
           className="match-action is-tackle"
-          aria-label="Tackle"
+          aria-label="Defend — close down the ball carrier and tackle"
+          title="Close down the ball carrier and tackle"
           onPointerDown={() => sim.press('tackle')}
         >
           <b>C</b>
-          <span>Tackle</span>
+          <span>Defend</span>
         </button>
         <button
           type="button"

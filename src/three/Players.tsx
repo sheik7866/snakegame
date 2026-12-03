@@ -2,28 +2,9 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { KitBase, KitColors } from '../types';
-import type { MatchSimulation, SimPlayer } from './sim/MatchSimulation';
-
-const SKIN_TONES = [
-  '#8c5a3c',
-  '#a96f4d',
-  '#c98f6a',
-  '#e0ac86',
-  '#f0c5a2',
-  '#6f452c',
-  '#d09a72',
-  '#b97a58'
-];
-
-const HAIR_COLORS = [
-  '#14100d',
-  '#211812',
-  '#35251a',
-  '#4b3320',
-  '#76522f',
-  '#b08a57',
-  '#0b0908'
-];
+import { lookFor } from '../data/playerLook';
+import type { MatchSimulation } from './sim/MatchSimulation';
+import { expressionFor } from './playerExpression';
 
 const THIGH_LENGTH = 0.43;
 const CALF_LENGTH = 0.42;
@@ -137,24 +118,6 @@ function kitShirtTexture(kit: KitBase): THREE.CanvasTexture {
   return texture;
 }
 
-function hashName(value: string): number {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
-function playerLook(player: SimPlayer) {
-  const hash = hashName(`${player.name}-${player.id}`);
-  return {
-    height: 0.98 + ((hash >>> 3) % 7) * 0.01 + (player.isGK ? 0.02 : 0),
-    skin: SKIN_TONES[(hash >>> 9) % SKIN_TONES.length],
-    hair: HAIR_COLORS[(hash >>> 14) % HAIR_COLORS.length],
-    boot: (hash >>> 19) % 4 === 0 ? '#eef1f4' : '#10151c'
-  };
-}
 
 interface PlayerSlot {
   side: 'home' | 'away';
@@ -208,6 +171,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
   const earMesh = useRef<THREE.InstancedMesh>(null);
   const noseMesh = useRef<THREE.InstancedMesh>(null);
   const eyeMesh = useRef<THREE.InstancedMesh>(null);
+  const browMesh = useRef<THREE.InstancedMesh>(null);
+  const mouthMesh = useRef<THREE.InstancedMesh>(null);
   const collarMesh = useRef<THREE.InstancedMesh>(null);
   const ring = useRef<THREE.Mesh>(null);
   const numberRefs = useRef<(THREE.Mesh | null)[]>([]);
@@ -269,6 +234,9 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
 
     const eye = new THREE.SphereGeometry(0.0115, 6, 6);
 
+    const brow = new THREE.BoxGeometry(0.034, 0.008, 0.012);
+    const mouth = new THREE.TorusGeometry(0.024, 0.005, 4, 12, Math.PI);
+
     const collar = new THREE.TorusGeometry(0.078, 0.012, 5, 12);
     collar.rotateX(Math.PI / 2);
 
@@ -295,12 +263,17 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       ear,
       nose,
       eye,
+      brow,
+      mouth,
       collar,
       cuff
     };
   }, []);
 
-  const looks = useMemo(() => sim.players.map(playerLook), [sim, revision]);
+  const looks = useMemo(
+    () => sim.players.map((player) => lookFor(player.name, player.number, player.isGK)),
+    [sim, revision]
+  );
 
   /* Outfielders and keepers are pooled separately: keepers wear their own shirt. */
   const sideSlots = useMemo<PlayerSlot[]>(() => {
@@ -345,7 +318,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       skin: new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.01 }),
       hair: new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 }),
       boot: new THREE.MeshStandardMaterial({ roughness: 0.34, metalness: 0.05 }),
-      eye: new THREE.MeshBasicMaterial({ color: '#17120f' })
+      eye: new THREE.MeshBasicMaterial({ color: '#17120f' }),
+      mouth: new THREE.MeshStandardMaterial({ color: '#5b2f28', roughness: 0.72, metalness: 0 })
     }),
     [kitMaps]
   );
@@ -412,6 +386,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       paint(earMesh.current, legLeft, look.skin);
       paint(earMesh.current, legRight, look.skin);
       paint(noseMesh.current, index, look.skin);
+      paint(browMesh.current, legLeft, look.hair);
+      paint(browMesh.current, legRight, look.hair);
       paint(collarMesh.current, index, kit.trim);
     });
 
@@ -433,6 +409,7 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       hairBackMesh,
       earMesh,
       noseMesh,
+      browMesh,
       collarMesh
     ].forEach((ref) => {
       if (ref.current?.instanceColor) ref.current.instanceColor.needsUpdate = true;
@@ -504,6 +481,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
   }, []);
 
   const phases = useRef<Float32Array>(new Float32Array(count));
+  const cardsSeen = useRef(0);
+  const cardFlash = useRef<{ side: 'home' | 'away'; number: number; until: number } | null>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const partPosition = useMemo(() => new THREE.Vector3(), []);
   const partScale = useMemo(() => new THREE.Vector3(1, 1, 1), []);
@@ -513,6 +492,19 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
 
   useFrame((state, delta) => {
     const players = sim.players;
+
+    if (sim.cards.length !== cardsSeen.current) {
+      const latest = sim.cards[sim.cards.length - 1];
+      cardsSeen.current = sim.cards.length;
+      cardFlash.current = latest
+        ? { side: latest.side, number: latest.number, until: state.clock.elapsedTime + 4 }
+        : null;
+    }
+    const flash = cardFlash.current && state.clock.elapsedTime < cardFlash.current.until
+      ? cardFlash.current
+      : null;
+    const lastGoal = sim.goals[sim.goals.length - 1];
+    const goalSide = sim.phase === 'goal' && lastGoal ? lastGoal.side : null;
 
     const hide = (mesh: THREE.InstancedMesh | null, instance: number) => {
       if (!mesh) return;
@@ -550,6 +542,7 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
         hairMesh,
         hairBackMesh,
         noseMesh,
+        mouthMesh,
         collarMesh
       ].forEach((ref) => hide(ref.current, index));
       [
@@ -564,7 +557,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
         handMesh,
         cuffMesh,
         earMesh,
-        eyeMesh
+        eyeMesh,
+        browMesh
       ].forEach((ref) => {
         hide(ref.current, index * 2);
         hide(ref.current, index * 2 + 1);
@@ -582,13 +576,16 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       z: number,
       rx = 0,
       ry = 0,
-      rz = 0
+      rz = 0,
+      sx = 1,
+      sy = 1,
+      sz = 1
     ) => {
       if (!mesh) return;
       partPosition.set(x, y, z);
       partEuler.set(rx, ry, rz);
       partQuaternion.setFromEuler(partEuler);
-      partScale.set(1, 1, 1);
+      partScale.set(sx, sy, sz);
       partMatrix.compose(partPosition, partQuaternion, partScale);
       partMatrix.premultiply(parent.matrixWorld);
       mesh.setMatrixAt(instance, partMatrix);
@@ -660,6 +657,37 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       setStatic(earMesh.current, index * 2 + 1, rig.upper, 0.107, 0.79, -0.003);
       setStatic(eyeMesh.current, index * 2, rig.upper, -0.036, 0.798, 0.096);
       setStatic(eyeMesh.current, index * 2 + 1, rig.upper, 0.036, 0.798, 0.096);
+
+      const expression = expressionFor({
+        phase: sim.phase,
+        side: player.side,
+        homeGoals: sim.homeGoals,
+        awayGoals: sim.awayGoals,
+        goalSide,
+        booked: flash?.side === player.side && flash.number === player.number,
+        controlled: index === controlledId
+      });
+      const browTilt = expression === 'angry' ? 0.45 : expression === 'sad' ? -0.3 : 0;
+      const browLift = expression === 'shocked' ? 0.006 : 0;
+      setStatic(browMesh.current, index * 2, rig.upper, -0.0365, 0.819 + browLift, 0.0965, 0, 0, -browTilt);
+      setStatic(browMesh.current, index * 2 + 1, rig.upper, 0.0365, 0.819 + browLift, 0.0965, 0, 0, browTilt);
+      const mouthTilt = expression === 'happy' ? Math.PI : 0;
+      const mouthHeight =
+        expression === 'happy' ? 1 : expression === 'sad' ? 0.85 : expression === 'angry' ? 0.12 : 0.16;
+      setStatic(
+        mouthMesh.current,
+        index,
+        rig.upper,
+        0,
+        expression === 'angry' ? 0.744 : 0.747,
+        0.1,
+        0,
+        0,
+        mouthTilt,
+        1,
+        mouthHeight,
+        1
+      );
       setStatic(collarMesh.current, index, rig.upper, 0, 0.59, 0);
 
       if (shortLegMesh.current) {
@@ -746,6 +774,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       earMesh,
       noseMesh,
       eyeMesh,
+      browMesh,
+      mouthMesh,
       collarMesh
     ].forEach((ref) => {
       if (ref.current) ref.current.instanceMatrix.needsUpdate = true;
@@ -786,6 +816,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       <instancedMesh ref={earMesh} args={[geometries.ear, materials.skin, count * 2]} frustumCulled={false} />
       <instancedMesh ref={noseMesh} args={[geometries.nose, materials.skin, count]} frustumCulled={false} />
       <instancedMesh ref={eyeMesh} args={[geometries.eye, materials.eye, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={browMesh} args={[geometries.brow, materials.hair, count * 2]} frustumCulled={false} />
+      <instancedMesh ref={mouthMesh} args={[geometries.mouth, materials.mouth, count]} frustumCulled={false} />
       <instancedMesh ref={collarMesh} args={[geometries.collar, materials.kit, count]} frustumCulled={false} />
 
       {sim.players.map((player, index) => (

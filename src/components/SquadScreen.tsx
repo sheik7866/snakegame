@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { lineupFromNumbers, squadFor, startingEleven, type SquadRole } from '../data/squads';
 import { TEAMS, getTeam } from '../data/teams';
+import { overallFor, ratingTone, ratingsFor } from '../data/playerRatings';
 import { Flag } from './Flag';
+import { PlayerPortrait } from './PlayerPortrait';
 
 interface SquadScreenProps {
   teamId: string;
@@ -61,6 +63,8 @@ export function SquadScreen({ teamId: initialTeamId, lineups, onSave, onBack }: 
     [squad, numbers]
   );
   const customised = Boolean(lineups[teamId]);
+  const focus = selection ? squad.find((player) => player.number === selection.number) ?? null : null;
+  const focusRatings = focus ? ratingsFor(team, focus) : null;
 
   function changeTeam(nextTeamId: string) {
     setTeamId(nextTeamId);
@@ -173,6 +177,7 @@ export function SquadScreen({ teamId: initialTeamId, lineups, onSave, onBack }: 
                         aria-pressed={selected}
                         title={`${player.name} · ${ROLE_LABEL[player.role]}`}
                       >
+                        <span className="sm-slot-rating">{overallFor(team, player)}</span>
                         <span className="sm-slot-num">{player.number}</span>
                         <span className="sm-slot-name">{surname(player.name)}</span>
                       </button>
@@ -186,6 +191,60 @@ export function SquadScreen({ teamId: initialTeamId, lineups, onSave, onBack }: 
             Tap a starter, then a replacement from the bench. Goalkeepers only swap with
             goalkeepers.
           </p>
+
+          <div className={`sm-focus ${focus ? 'has-player' : ''}`}>
+            {focus && focusRatings ? (
+              <>
+                <PlayerPortrait
+                  team={team}
+                  player={focus}
+                  size={88}
+                  expression="focused"
+                  rating={focusRatings.overall}
+                />
+                <div className="sm-focus-body">
+                  <div className="sm-focus-head">
+                    <div>
+                      <span className="sm-focus-kicker">
+                        {selection?.zone === 'xi' ? 'Starting XI' : 'Bench'} · #{focus.number}
+                      </span>
+                      <h3>{focus.name}</h3>
+                      <small>
+                        {ROLE_LABEL[focus.role]} · {focus.caps} caps
+                      </small>
+                    </div>
+                    <span
+                      className="sm-focus-ovr"
+                      style={{ color: ratingTone(focusRatings.overall) }}
+                    >
+                      {focusRatings.overall}
+                      <small>OVR</small>
+                    </span>
+                  </div>
+                  <div className="sm-attrs">
+                    {focusRatings.attributes.map((attribute) => (
+                      <div className="sm-attr" key={attribute.key} title={attribute.label}>
+                        <span>{attribute.key}</span>
+                        <b>{attribute.value}</b>
+                        <i>
+                          <span
+                            style={{
+                              width: `${attribute.value}%`,
+                              background: ratingTone(attribute.value)
+                            }}
+                          />
+                        </i>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p className="sm-focus-empty">
+                Tap a player to open his rating card and generated portrait.
+              </p>
+            )}
+          </div>
         </section>
 
         <section className="sm-bench">
@@ -197,6 +256,7 @@ export function SquadScreen({ teamId: initialTeamId, lineups, onSave, onBack }: 
             {bench.map((player) => {
               const selected =
                 selection?.zone === 'bench' && selection.number === player.number;
+              const rating = overallFor(team, player);
               return (
                 <li key={player.number}>
                   <button
@@ -205,12 +265,15 @@ export function SquadScreen({ teamId: initialTeamId, lineups, onSave, onBack }: 
                     onClick={() => pick('bench', player.number)}
                     aria-pressed={selected}
                   >
-                    <span className="sm-player-num">{player.number}</span>
+                    <PlayerPortrait team={team} player={player} size={36} showNumber expression="neutral" />
                     <span className="sm-player-name">
                       <strong>{player.name}</strong>
                       <small>
                         {ROLE_LABEL[player.role]} · {player.caps} caps
                       </small>
+                    </span>
+                    <span className="sm-player-rating" style={{ color: ratingTone(rating) }}>
+                      {rating}
                     </span>
                     <span className={`sm-player-role is-${player.role.toLowerCase()}`}>
                       {player.role}

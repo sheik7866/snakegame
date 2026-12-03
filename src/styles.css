@@ -3242,6 +3242,43 @@ body:has(.match-screen) {
   cursor: pointer;
 }
 
+.pause-views {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.pause-views > span {
+  margin-right: 2px;
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #7f8fa4;
+}
+
+.pause-views button {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c3d2e6;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pause-views button.is-active {
+  border-color: rgba(255, 209, 102, 0.65);
+  background: rgba(255, 209, 102, 0.16);
+  color: #ffe6b3;
+}
+
 .pause-hint {
   margin: 14px 0 0;
   font-size: 10px;
@@ -4270,6 +4307,14 @@ body:has(.match-screen) {
     margin-top: 8px;
   }
 
+  .pause-views {
+    margin-top: 6px;
+  }
+
+  .pause-views button {
+    padding: 4px 9px;
+  }
+
   .pause-card .overlay-actions {
     margin-top: 10px;
     gap: 6px;
@@ -4317,5 +4362,307 @@ body:has(.match-screen) {
 
   .pause-card.subs-card .overlay-actions {
     margin-top: 8px;
+  }
+}
+
+/* Generated player portraits, match expressions and per-player ratings. */
+.player-portrait {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+}
+
+.player-portrait-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  background: #0a1520;
+  box-shadow: 0 3px 10px -4px #000, inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+.player-portrait-frame svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pp-number {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5em;
+  padding: 1px 3px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: #07111b;
+  color: #fff;
+  font-family: 'Anton', sans-serif;
+  line-height: 1.2;
+  box-shadow: 0 2px 6px -2px #000;
+}
+
+.pp-rating {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.7em;
+  padding: 2px 4px;
+  border-radius: 8px;
+  border: 1.5px solid currentColor;
+  background: #07111b;
+  font-family: 'Anton', sans-serif;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 8px -2px #000;
+}
+
+/* Squad overlay: portrait, rating, caps and XI in each row. */
+.squad-list li {
+  gap: 7px;
+  padding: 4px 6px;
+}
+
+.squad-rating {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.06);
+  font-family: 'Anton', sans-serif;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 620px) {
+  .squad-groups {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Squad manager: rating chips, portrait bench rows and the selected player card. */
+.sm-slot {
+  position: relative;
+}
+
+.sm-slot-rating {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  font-family: 'Anton', sans-serif;
+  font-size: 9px;
+  line-height: 1;
+  color: #9fe8bd;
+  opacity: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+.sm-player {
+  gap: 8px;
+  padding: 6px 8px;
+}
+
+.sm-player-rating {
+  flex: none;
+  min-width: 22px;
+  text-align: center;
+  font-family: 'Anton', sans-serif;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sm-focus {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(4, 12, 20, 0.38);
+}
+
+.sm-focus.has-player {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  border-style: solid;
+  border-color: rgba(255, 209, 102, 0.24);
+  background: linear-gradient(150deg, rgba(255, 209, 102, 0.075), rgba(255, 255, 255, 0.015));
+}
+
+.sm-focus-empty {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.sm-focus-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.sm-focus-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sm-focus-kicker {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #8ea2ba;
+}
+
+.sm-focus-head h3 {
+  margin: 1px 0 2px;
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.sm-focus-head small {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.sm-focus-ovr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  font-family: 'Anton', sans-serif;
+  font-size: 26px;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+.sm-focus-ovr small {
+  margin-top: 3px;
+  font-family: 'Inter', sans-serif;
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  color: #7f8fa4;
+}
+
+.sm-attrs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+
+.sm-attr {
+  display: grid;
+  grid-template-columns: 26px 22px 1fr;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+}
+
+.sm-attr > span {
+  color: #8ea2ba;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.sm-attr > b {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sm-attr > i {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.sm-attr > i > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+/* Pause card: the controlled player's face and rating. */
+.pause-player {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 14px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  text-align: left;
+}
+
+.pause-player-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pause-player-meta > span {
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #7f8fa4;
+}
+
+.pause-player-meta strong {
+  font-size: 12.5px;
+  color: #ffe6b3;
+  font-weight: 600;
+}
+
+.pause-player-meta small {
+  font-size: 10px;
+  color: #8ea2ba;
+}
+
+.pause-player-meta small b {
+  font-weight: 600;
+}
+
+/* Substitution rows. */
+.subs-list button {
+  gap: 7px;
+  padding: 4px 6px;
+}
+
+.subs-list .player-portrait {
+  box-shadow: none;
+}
+
+.subs-rating {
+  flex: none;
+  min-width: 18px;
+  text-align: center;
+  font-family: 'Anton', sans-serif;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 560px) {
+  .subs-role {
+    display: none;
+  }
+
+  .sm-focus.has-player {
+    gap: 10px;
+    padding: 10px;
   }
 }

@@ -9,6 +9,9 @@ import {
 } from '../src/career/CareerManager';
 import { SQUADS, squadFor, startingEleven } from '../src/data/squads';
 import { TEAMS, TEAMS_BY_GROUP, getTeam } from '../src/data/teams';
+import { lookFor } from '../src/data/playerLook';
+import { ratingsFor } from '../src/data/playerRatings';
+import { expressionFor, type ExpressionContext } from '../src/three/playerExpression';
 import { SaveManager } from '../src/save/SaveManager';
 import {
   FIELD,
@@ -309,6 +312,174 @@ check(Boolean(keeper), 'the opponent goalkeeper is on the pitch');
 check(
   keeper ? Math.abs(keeper.pos.x - FIELD.halfLength) < 8 : false,
   'the goalkeeper holds a position near its own goal line'
+);
+
+const practiceDrive = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600,
+  practice: true
+});
+practiceDrive.input.forward = 1;
+for (let frame = 0; frame < 100; frame += 1) practiceDrive.update(1 / 60);
+const practiceRunner = practiceDrive.players[practiceDrive.controlledId];
+const practiceStart = practiceRunner.pos.x;
+for (let frame = 0; frame < 40; frame += 1) practiceDrive.update(1 / 60);
+check(
+  practiceRunner.pos.x > practiceStart + 1,
+  'training mode lets you drive the man you control'
+);
+
+const switchGame = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+for (let frame = 0; frame < 130; frame += 1) switchGame.update(1 / 60);
+const steady = switchGame.players[switchGame.controlledId];
+const rival = switchGame.players.find(
+  (player) => player.side === 'home' && player.id !== steady.id && !player.isGK
+);
+if (rival) {
+  switchGame.ball.owner = null;
+  switchGame.ball.pos = { x: 6, y: 0.12, z: 0 };
+  switchGame.ball.vel = { x: 0, y: 0, z: 0 };
+  steady.pos = { x: 6, z: 3 };
+  steady.vel = { x: 0, z: 0 };
+  rival.pos = { x: 6, z: 1.8 };
+  rival.vel = { x: 0, z: 0 };
+  switchGame.update(1 / 60);
+  check(
+    switchGame.controlledId === steady.id,
+    'control does not flicker to a marginally closer teammate'
+  );
+} else {
+  check(false, 'there is a teammate to compare control against');
+}
+
+const keeperBall = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+for (let frame = 0; frame < 100; frame += 1) keeperBall.update(1 / 60);
+const holdingKeeper = keeperBall.players.find((player) => player.isGK && player.side === 'away');
+if (holdingKeeper) {
+  holdingKeeper.pos = { x: FIELD.halfLength - 2, z: 2 };
+  holdingKeeper.vel = { x: 0, z: 0 };
+  keeperBall.ball.owner = holdingKeeper.id;
+  keeperBall.ball.pos = { x: holdingKeeper.pos.x, y: 0.16, z: holdingKeeper.pos.z };
+  keeperBall.ball.vel = { x: 0, y: 0, z: 0 };
+  for (let frame = 0; frame < 120; frame += 1) keeperBall.update(1 / 60);
+  check(
+    keeperBall.ball.owner !== holdingKeeper.id,
+    'the goalkeeper distributes instead of holding the ball forever'
+  );
+} else {
+  check(false, 'the opposing goalkeeper can be found');
+}
+
+const buffered = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+for (let frame = 0; frame < 100; frame += 1) buffered.update(1 / 60);
+buffered.ball.owner = null;
+const bufferedPlayer = buffered.players[buffered.controlledId];
+buffered.drainEvents();
+buffered.press('pass');
+buffered.ball.owner = bufferedPlayer.id;
+buffered.update(1 / 60);
+const bufferedEvents = buffered.drainEvents();
+check(
+  bufferedEvents.includes('pass') || bufferedEvents.includes('kick'),
+  'a pass pressed a fraction early still plays when the ball arrives'
+);
+
+console.log('\nDefensive button');
+const pressGame = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+for (let frame = 0; frame < 100; frame += 1) pressGame.update(1 / 60);
+pressGame.phase = 'playing';
+const pressCarrier = pressGame.players.find((player) => player.side === 'away' && !player.isGK)!;
+const pressDefender = pressGame.players.find((player) => player.side === 'home' && !player.isGK)!;
+const farDefender = pressGame.players.find(
+  (player) => player.side === 'home' && !player.isGK && player.id !== pressDefender.id
+)!;
+for (const player of pressGame.players) {
+  if (player.side === 'away' && player.id !== pressCarrier.id) {
+    player.pos = { x: 45, z: 26 };
+    player.vel = { x: 0, z: 0 };
+  }
+  if (player.side === 'home' && !player.isGK) {
+    player.pos = player.id === pressDefender.id ? { x: -6, z: 0 } : { x: 38, z: 24 };
+    player.vel = { x: 0, z: 0 };
+  }
+}
+pressCarrier.pos = { x: 0, z: 0 };
+pressCarrier.vel = { x: 0, z: 0 };
+pressGame.ball.owner = pressCarrier.id;
+pressGame.ball.pos = { x: 0, y: 0.12, z: 0 };
+pressGame.ball.vel = { x: 0, y: 0, z: 0 };
+pressGame.controlledId = farDefender.id;
+pressGame.press('tackle');
+check(
+  pressGame.controlledId === pressDefender.id,
+  'the defensive button takes the nearest defender to the ball'
+);
+const pressStartDistance = Math.hypot(
+  pressDefender.pos.x - pressCarrier.pos.x,
+  pressDefender.pos.z - pressCarrier.pos.z
+);
+for (let frame = 0; frame < 30; frame += 1) pressGame.update(1 / 60);
+const pressEndDistance = Math.hypot(
+  pressDefender.pos.x - pressCarrier.pos.x,
+  pressDefender.pos.z - pressCarrier.pos.z
+);
+check(
+  pressGame.ball.owner === pressDefender.id || pressEndDistance < pressStartDistance - 1.5,
+  'the press closes down the carrier and can win the ball'
+);
+
+const ownBallGame = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+for (let frame = 0; frame < 100; frame += 1) ownBallGame.update(1 / 60);
+const ownBallHolder = ownBallGame.players[ownBallGame.controlledId];
+ownBallGame.ball.owner = ownBallHolder.id;
+ownBallGame.ball.pos = { x: ownBallHolder.pos.x, y: 0.12, z: ownBallHolder.pos.z };
+const controlBeforeDefend = ownBallGame.controlledId;
+ownBallGame.press('tackle');
+check(
+  ownBallGame.controlledId === controlBeforeDefend,
+  'defending does not swap away from your own ball carrier'
+);
+
+const slowFrame = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+for (let frame = 0; frame < 100; frame += 1) slowFrame.update(1 / 60);
+const elapsedBefore = (slowFrame as unknown as { elapsed: number }).elapsed;
+slowFrame.update(0.4);
+const elapsedAfter = (slowFrame as unknown as { elapsed: number }).elapsed;
+check(
+  elapsedAfter - elapsedBefore > 0.35,
+  'a slow render frame still advances the match in real time'
 );
 
 const scorer = new MatchSimulation({
@@ -941,6 +1112,113 @@ check(
     reportBox.result?.awayMen === 11,
   'the report carries the goals and the players left on the pitch'
 );
+
+console.log('\nPlayer faces and ratings');
+
+const france = getTeam('FRA');
+const franceSquad = squadFor('FRA');
+const testForward = franceSquad.find((player) => player.role === 'FWD')!;
+const testDefender = franceSquad.find((player) => player.role === 'DEF')!;
+const testKeeper = franceSquad.find((player) => player.role === 'GK')!;
+const forwardRatings = ratingsFor(france, testForward);
+const defenderRatings = ratingsFor(france, testDefender);
+const keeperRatings = ratingsFor(france, testKeeper);
+const attributeValue = (ratings: typeof forwardRatings, key: string) =>
+  ratings.attributes.find((attribute) => attribute.key === key)?.value ?? 0;
+
+check(forwardRatings.attributes.length === 6, 'every player has six rated attributes');
+check(
+  forwardRatings.overall >= 55 && forwardRatings.overall <= 94,
+  'overall ratings stay inside the designed range'
+);
+check(
+  attributeValue(forwardRatings, 'SHO') > attributeValue(forwardRatings, 'DEF'),
+  'a forward is rated higher for shooting than defending'
+);
+check(
+  attributeValue(defenderRatings, 'DEF') > attributeValue(defenderRatings, 'SHO'),
+  'a defender is rated higher for defending than shooting'
+);
+check(
+  keeperRatings.attributes.map((attribute) => attribute.key).join(' ') ===
+    'DIV HAN KIC REF POS PHY',
+  'goalkeepers get goalkeeper attributes'
+);
+
+const repeatRatings = ratingsFor(france, testForward);
+check(
+  repeatRatings.overall === forwardRatings.overall &&
+    repeatRatings.attributes.every(
+      (attribute, index) => attribute.value === forwardRatings.attributes[index].value
+    ),
+  'a player keeps the same rating card'
+);
+
+let validSquads = true;
+const overalls = new Set<number>();
+for (const [teamId, players] of Object.entries(SQUADS)) {
+  const team = getTeam(teamId);
+  for (const player of players) {
+    const ratings = ratingsFor(team, player);
+    overalls.add(ratings.overall);
+    if (
+      ratings.overall < 55 ||
+      ratings.overall > 94 ||
+      ratings.attributes.length !== 6 ||
+      ratings.attributes.some((attribute) => attribute.value < 34 || attribute.value > 99)
+    ) {
+      validSquads = false;
+    }
+  }
+}
+check(validSquads, 'all 48 squads have valid player rating cards');
+check(overalls.size >= 20, 'the ratings spread across the squads instead of flattening out');
+
+const messiLook = lookFor('Lionel Messi', 10);
+const messiAgain = lookFor('Lionel Messi', 10);
+check(
+  messiLook.skin === messiAgain.skin &&
+    messiLook.hair === messiAgain.hair &&
+    messiLook.hairStyle === messiAgain.hairStyle &&
+    messiLook.height === messiAgain.height,
+  'a generated face is stable for the same player'
+);
+check(
+  /^#[0-9a-f]{6}$/i.test(messiLook.skin) &&
+    /^#[0-9a-f]{6}$/i.test(messiLook.hair) &&
+    messiLook.height >= 0.98 &&
+    messiLook.height <= 1.06,
+  'generated faces get valid colours and a human build'
+);
+
+const mood = (overrides: Partial<ExpressionContext>): ExpressionContext => ({
+  phase: 'playing',
+  side: 'home',
+  homeGoals: 0,
+  awayGoals: 0,
+  goalSide: null,
+  booked: false,
+  controlled: false,
+  ...overrides
+});
+check(
+  expressionFor(mood({ phase: 'goal', goalSide: 'home', homeGoals: 1 })) === 'happy',
+  'the scoring side smiles during a goal'
+);
+check(
+  expressionFor(mood({ phase: 'goal', goalSide: 'home', side: 'away', homeGoals: 1 })) === 'sad',
+  'the conceding side looks dejected'
+);
+check(
+  expressionFor(mood({ phase: 'fulltime', side: 'away', homeGoals: 2 })) === 'sad',
+  'the losing side is downcast at full time'
+);
+check(expressionFor(mood({ booked: true })) === 'angry', 'a booked player glares');
+check(
+  expressionFor(mood({ controlled: true })) === 'focused',
+  'the controlled player looks focused'
+);
+check(expressionFor(mood({})) === 'neutral', 'everyone else keeps a calm match face');
 
 console.log('\nSave and resume');
 SaveManager.saveTournament(base);

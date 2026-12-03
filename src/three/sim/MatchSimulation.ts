@@ -215,6 +215,15 @@ export class MatchSimulation {
   paused = false;
   /** UI bookkeeping: last control id the scene has drawn a marker for. */
   lastReportedControl = -1;
+  /** When control last changed hands, so auto-switching cannot flicker. */
+  private controlledSince = -Infinity;
+  /** A kick pressed a moment before winning the ball, fired on contact. */
+  private queuedAction: { action: Action; at: number } | null = null;
+  /** Short closing-down burst after the user presses defend. */
+  private pressUntil = 0;
+  private pressTarget: number | null = null;
+  private pressAttempted = false;
+  private pressReadyAt = 0;
 
   private readonly halfSeconds: number;
   private readonly onFinish?: (result: MatchResult) => void;
@@ -232,6 +241,8 @@ export class MatchSimulation {
   private firstKickoff: Side = 'home';
   private readonly touchLock = new Map<number, number>();
   private readonly gkSaveAt = new Map<number, number>();
+  /** When a keeper picked the ball up, so he cannot hold it forever. */
+  private readonly gkHoldSince = new Map<number, number>();
   private readonly possessionTime: Record<Side, number> = { home: 0, away: 0 };
   private readonly shots: Record<Side, number> = { home: 0, away: 0 };
   readonly saves: Record<Side, number> = { home: 0, away: 0 };
@@ -324,9 +335,11 @@ export class MatchSimulation {
   update(dt: number): void {
     if (this.paused) return;
     const step = 1 / 120;
-    this.accumulator = Math.min(this.accumulator + Math.max(0, dt), 0.12);
+    // Absorb up to half a second of frame time. On a slow device the match
+    // must still keep real time rather than crawling along at the frame rate.
+    this.accumulator = Math.min(this.accumulator + Math.max(0, dt), 0.5);
     let guard = 0;
-    while (this.accumulator >= step && guard < 24) {
+    while (this.accumulator >= step && guard < 60) {
       this.step(step);
       this.accumulator -= step;
       guard += 1;
@@ -336,13 +349,28 @@ export class MatchSimulation {
   press(action: Action): void {
     if (this.paused) return;
     const owner = this.ballOwner();
+    if (action === 'tackle') {
+      if (owner && owner.side !== this.userSide && !owner.isGK) this.startPress(owner);
+      else this.attemptTackle(this.userControlled());
+      return;
+    }
     if (!owner || owner.side !== this.userSide) {
-      if (action === 'tackle') this.attemptTackle(this.userControlled());
+      // Keep a pass or shot for a moment so a press just before the ball
+      // arrives still counts when it does.
+      this.queuedAction = { action, at: this.simTime };
       return;
     }
     if (action === 'pass') this.pass(owner);
-    else if (action === 'shoot') this.shoot(owner);
-    else this.attemptTackle(owner);
+    else this.shoot(owner);
+  }
+
+  /** Drop held stick and button state, e.g. when the match pauses or loses focus. */
+  clearInput(): void {
+    this.input.forward = 0;
+    this.input.right = 0;
+    this.input.sprint = false;
+    this.queuedAction = null;
+    this.endPress();
   }
 
   /** The players on this side's bench who have not been used yet. */
@@ -515,10 +543,11 @@ export class MatchSimulation {
 
     this.refreshNearest();
     this.updateControlled();
+    this.flushQueuedAction();
 
     for (const player of this.players) {
       if (isUnavailable(player)) continue;
-      if (player.id === this.controlledId && !this.practice) this.driveControlled(player, dt);
+      if (player.id === this.controlledId) this.driveControlled(player, dt);
       else if (player.isGK) this.driveGoalkeeper(player, dt);
       else if (this.ball.owner === player.id) this.driveCarrier(player, dt);
       else this.driveOffBall(player, dt);
@@ -538,6 +567,29 @@ export class MatchSimulation {
   }
 
   private driveControlled(player: SimPlayer, dt: number): void {
+    const owner = this.ballOwner();
+    if (
+      this.pressUntil > this.simTime &&
+      owner &&
+      owner.id === this.pressTarget &&
+      owner.side !== player.side
+    ) {
+      const distance = dist2(player.pos, owner.pos);
+      this.steer(
+        player,
+        { x: owner.pos.x + owner.vel.x * 0.12, z: owner.pos.z + owner.vel.z * 0.12 },
+        true,
+        dt
+      );
+      if (!this.pressAttempted && distance <= 2.5) {
+        this.pressAttempted = true;
+        this.attemptTackle(player, 0.08);
+      }
+      if (distance <= 1.3) this.endPress();
+      return;
+    }
+    if (this.pressUntil > 0) this.endPress();
+
     const attack = attackDir(player.side);
     const dir = {
       x: this.input.forward * attack,
@@ -618,16 +670,46 @@ export class MatchSimulation {
     }
   }
 
+  private setControlled(id: number): void {
+    if (this.controlledId === id) return;
+    this.controlledId = id;
+    this.controlledSince = this.simTime;
+  }
+
   private updateControlled(): void {
     const owner = this.ballOwner();
     if (owner && owner.side === this.userSide && !owner.isGK && !isUnavailable(owner)) {
-      this.controlledId = owner.id;
+      this.setControlled(owner.id);
       return;
     }
-    // No possession: hand control to whoever is closest to the ball, so the
-    // player marker always matches the man you would expect to be defending.
+    const current = this.userControlled();
     const best = this.nearestOutfield(this.ball.pos, this.userSide);
-    if (best) this.controlledId = best.id;
+    if (!best) return;
+    if (!current || isUnavailable(current)) {
+      this.setControlled(best.id);
+      return;
+    }
+    if (best.id === current.id) return;
+    // Hold the man you are driving unless another is clearly better placed,
+    // so control cannot ping-pong between two players every tick.
+    if (this.simTime - this.controlledSince < 0.4) return;
+    const gain = dist2(current.pos, this.ball.pos) - dist2(best.pos, this.ball.pos);
+    if (gain > 1.6) this.setControlled(best.id);
+  }
+
+  /** Fire a kick buffered just before the ball reached your side. */
+  private flushQueuedAction(): void {
+    const queued = this.queuedAction;
+    if (!queued) return;
+    if (this.simTime - queued.at > 0.32) {
+      this.queuedAction = null;
+      return;
+    }
+    const owner = this.ballOwner();
+    if (!owner || owner.side !== this.userSide || owner.id !== this.controlledId) return;
+    this.queuedAction = null;
+    if (queued.action === 'pass') this.pass(owner);
+    else this.shoot(owner);
   }
 
   private driveGoalkeeper(player: SimPlayer, dt: number): void {
@@ -647,15 +729,72 @@ export class MatchSimulation {
       ballDistance < 12 &&
       Math.abs(this.ball.pos.z) < 9 &&
       dist2(player.pos, this.ball.pos) < 2.6 &&
-      this.ball.pos.y < 2.1
+      this.ball.pos.y < 2.1 &&
+      this.simTime > (this.touchLock.get(player.id) ?? 0)
     ) {
       this.ball.owner = player.id;
       this.ball.vel = { x: 0, y: 0, z: 0 };
+      player.vel = { x: 0, z: 0 };
       this.saves[player.side] += 1;
       this.emit('save');
     }
 
+    if (this.ball.owner === player.id) {
+      // Hold the ball only long enough to look up, then get it moving again;
+      // otherwise play can stall in the goalkeeper's gloves.
+      const since = this.gkHoldSince.get(player.id) ?? this.simTime;
+      this.gkHoldSince.set(player.id, since);
+      const hold = player.side === this.userSide ? 2.6 : 1.15;
+      if (this.simTime - since >= hold) {
+        this.gkHoldSince.delete(player.id);
+        this.distributeFromKeeper(player);
+      }
+      return;
+    }
+    this.gkHoldSince.delete(player.id);
+
     this.steer(player, target, rush > 0.6, dt);
+  }
+
+  /** Roll the ball out to a safe option, or launch it upfield if nobody is on. */
+  private distributeFromKeeper(keeper: SimPlayer): void {
+    const target = this.keeperOutlet(keeper);
+    if (target) {
+      this.pass(keeper, target);
+      return;
+    }
+    const attack = attackDir(keeper.side);
+    this.releaseBall(keeper, {
+      x: attack * 24,
+      y: 4.6,
+      z: (Math.random() - 0.5) * 12
+    });
+    this.touchLock.set(keeper.id, this.simTime + 0.45);
+    this.emit('kick');
+  }
+
+  /** A free teammate, ideally a defender or midfielder, for a keeper to find. */
+  private keeperOutlet(keeper: SimPlayer): SimPlayer | null {
+    const attack = attackDir(keeper.side);
+    let best: SimPlayer | null = null;
+    let bestScore = -Infinity;
+    for (const mate of this.players) {
+      if (mate.side !== keeper.side || mate.id === keeper.id || mate.isGK || isUnavailable(mate)) {
+        continue;
+      }
+      const distance = dist2(keeper.pos, mate.pos);
+      if (distance < 7 || distance > 52) continue;
+      const opponent = this.nearestOpponent(mate.pos, keeper.side);
+      let score = mate.pos.x * attack * 0.16 - Math.abs(distance - 22) * 0.12;
+      score -= Math.max(0, 8 - opponent.distance) * 1.4;
+      if (mate.role === 'DEF') score += 2.2;
+      if (mate.role === 'MID') score += 1.2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = mate;
+      }
+    }
+    return best;
   }
 
   private driveCarrier(player: SimPlayer, dt: number): void {
@@ -771,7 +910,42 @@ export class MatchSimulation {
 
   /* ───────────────────────────── ball actions ───────────────────────────── */
 
-  private attemptTackle(player: SimPlayer | null): void {
+  /**
+   * The defensive button: close down the ball carrier with the nearest
+   * defender, then tackle on contact. Pressing it when the defender is already
+   * alongside the carrier is an immediate tackle.
+   */
+  private startPress(owner: SimPlayer): void {
+    const current = this.userControlled();
+    const nearest = this.nearestOutfield(owner.pos, this.userSide);
+    let presser = current;
+    if (!presser || presser.side !== this.userSide || presser.isGK || isUnavailable(presser)) {
+      presser = nearest;
+    } else if (nearest && nearest.id !== presser.id && dist2(presser.pos, owner.pos) > 12) {
+      presser = nearest;
+    }
+    if (!presser) return;
+
+    this.setControlled(presser.id);
+    if (dist2(presser.pos, owner.pos) <= 2.8) {
+      this.attemptTackle(presser, 0.08);
+      return;
+    }
+    if (this.simTime < this.pressReadyAt || this.pressUntil > this.simTime) return;
+
+    this.pressReadyAt = this.simTime + 1.4;
+    this.pressUntil = this.simTime + 1.25;
+    this.pressTarget = owner.id;
+    this.pressAttempted = false;
+  }
+
+  private endPress(): void {
+    this.pressUntil = 0;
+    this.pressTarget = null;
+    this.pressAttempted = false;
+  }
+
+  private attemptTackle(player: SimPlayer | null, pressBonus = 0): void {
     if (!player || isUnavailable(player)) return;
     if (this.simTime < player.tackleAt) return;
     player.tackleAt = this.simTime + 0.5;
@@ -789,7 +963,7 @@ export class MatchSimulation {
     const mine = player.side === 'home' ? this.home : this.away;
     const theirs = owner.side === 'home' ? this.home : this.away;
     const edge = (mine.ratings.defence - theirs.ratings.attack) / 220;
-    const win = clamp(0.52 + edge, 0.25, 0.85);
+    const win = clamp(0.52 + edge + pressBonus, 0.25, 0.9);
     // Lunging in from behind (or from range) risks a foul if the tackle misses.
     const fromBehind =
       (player.pos.x - owner.pos.x) * Math.sin(owner.facing) +

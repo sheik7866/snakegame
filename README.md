@@ -21,7 +21,7 @@ Open the URL in a desktop or mobile browser with WebGL. No backend, accounts or 
 needed: saves live in `localStorage`.
 
 ```bash
-npm test           # 113 headless checks: tournament, 3D match engine, referee, career, saves
+npm test           # 154 headless checks: tournament, 3D match engine, referee, career, saves
 npm run build      # typecheck + production build into dist/
 npm run preview    # serve the production build
 ```
@@ -33,13 +33,16 @@ npm run preview    # serve the production build
 | Move | `WASD` / arrow keys | Virtual joystick (bottom left) |
 | Pass | `Space` | **Pass** |
 | Shoot | `J` | **Shoot** |
-| Tackle | `K` | **Tackle** |
+| Defend | `K` | **Defend** |
 | Sprint | `Shift` | **Sprint** (hold) |
 | Pause | `P` / `Esc` | Pause button |
 | Camera zoom | Mouse wheel, `[` `]`, on-screen buttons | Zoom buttons |
+| Camera angle | Pause menu | Pause → **Follow** / **Sideline** |
 
 Movement is camera-relative: forward always attacks the goal in front of you. Control automatically
-switches to the teammate nearest the ball (or whoever wins possession).
+switches to the teammate nearest the ball (or whoever wins possession). Defend sends the nearest
+defender to close down the ball carrier for a short burst and tackle on contact; mistimed challenges
+can still be fouls.
 
 ## Modes
 

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { squadFor, startingEleven, type SquadRole } from '../data/squads';
 import { GROUPS, TEAMS, getTeam } from '../data/teams';
+import { overallFor, ratingTone } from '../data/playerRatings';
 import type { GameModeId } from './Menu';
 import { Flag } from './Flag';
+import { PlayerPortrait } from './PlayerPortrait';
 
 interface TeamSelectProps {
   mode: GameModeId;
@@ -105,17 +107,29 @@ function SquadView({
                   {ROLE_LABELS[role]} <span>{group.length}</span>
                 </h3>
                 <ul className="squad-list">
-                  {group.map((player) => (
-                    <li
-                      key={player.number}
-                      className={starters.has(player.number) ? 'is-starter' : ''}
-                    >
-                      <span className="squad-number">{player.number}</span>
-                      <span className="squad-name">{player.name}</span>
-                      <span className="squad-caps">{player.caps} caps</span>
-                      {starters.has(player.number) && <span className="squad-xi">XI</span>}
-                    </li>
-                  ))}
+                  {group.map((player) => {
+                    const rating = overallFor(team, player);
+                    return (
+                      <li
+                        key={player.number}
+                        className={starters.has(player.number) ? 'is-starter' : ''}
+                      >
+                        <PlayerPortrait
+                          team={team}
+                          player={player}
+                          size={30}
+                          showNumber
+                          expression="neutral"
+                        />
+                        <span className="squad-name">{player.name}</span>
+                        <span className="squad-rating" style={{ color: ratingTone(rating) }}>
+                          {rating}
+                        </span>
+                        <span className="squad-caps">{player.caps} caps</span>
+                        {starters.has(player.number) && <span className="squad-xi">XI</span>}
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             );
