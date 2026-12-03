@@ -57,7 +57,10 @@ switches to the teammate nearest the ball (or whoever wins possession).
 - **Shootout** — a nine-zone penalty shootout (knockout draws in the World Cup go here too).
 - **Training** — a free pitch with no clock: dribble, pass and shoot against a full side.
 - **Team selection** — browse all 48 nations with flags, kits and ratings, and open any nation's
-  full 26-man squad, grouped by position with caps and the starting XI marked.
+  full 26-man squad, grouped by position with caps and the starting XI marked. Tap any player for
+  his card: an overall rating, a position and six attributes, in the style of a mobile football
+  game. The ratings are editorial (nation strength, position, caps), and a dozen world stars also
+  ship as gold **Prime 99** special editions — Neymar, Messi, Mbappé, Haaland, Yamal and more.
 - **Settings** — sound, half length (1/2/3 real minutes), graphics quality, default camera zoom, and
   clearing saved data.
 
@@ -106,8 +109,10 @@ src/
   tournament/               48-team tournament state machine and bracket
   data/teams.ts             48 nations, groups, flags, kits, editorial ratings
   data/squads.ts            real 2026 World Cup squads: names, numbers, positions, caps, starting XI
+  data/cards.ts             player cards: overall, position, six attributes, Prime 99 editions
   components/               Menu, TeamSelect, MatchScreen (HUD + touch), MatchReport,
-                            CareerScreen, TournamentScreen, SettingsScreen, PenaltyScreen, Flag
+                            CareerScreen, TournamentScreen, SettingsScreen, PenaltyScreen, Flag,
+                            PlayerCard
   save/SaveManager.ts       localStorage: tournament, career, settings
   audio/AudioManager.ts     synthesised Web Audio effects (no audio files)
 ```

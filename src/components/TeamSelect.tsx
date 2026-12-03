@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { findCard } from '../data/cards';
 import { squadFor, startingEleven, type SquadRole } from '../data/squads';
 import { GROUPS, TEAMS, getTeam } from '../data/teams';
 import type { GameModeId } from './Menu';
 import { Flag } from './Flag';
+import { PlayerCardOverlay } from './PlayerCard';
 
 interface TeamSelectProps {
   mode: GameModeId;
@@ -51,7 +53,15 @@ const ROLE_LABELS: Record<SquadRole, string> = {
   FWD: 'Forwards'
 };
 
-function SquadView({ teamId, onClose }: { teamId: string; onClose: () => void }) {
+function SquadView({
+  teamId,
+  onClose,
+  onOpenCard
+}: {
+  teamId: string;
+  onClose: () => void;
+  onOpenCard: (number: number) => void;
+}) {
   const team = getTeam(teamId);
   const players = squadFor(teamId);
   const starters = new Set(startingEleven(teamId).map((player) => player.number));
@@ -94,10 +104,17 @@ function SquadView({ teamId, onClose }: { teamId: string; onClose: () => void })
                       key={player.number}
                       className={starters.has(player.number) ? 'is-starter' : ''}
                     >
-                      <span className="squad-number">{player.number}</span>
-                      <span className="squad-name">{player.name}</span>
-                      <span className="squad-caps">{player.caps} caps</span>
-                      {starters.has(player.number) && <span className="squad-xi">XI</span>}
+                      <button
+                        type="button"
+                        className="squad-row"
+                        onClick={() => onOpenCard(player.number)}
+                        aria-label={`${player.name} card`}
+                      >
+                        <span className="squad-number">{player.number}</span>
+                        <span className="squad-name">{player.name}</span>
+                        <span className="squad-caps">{player.caps} caps</span>
+                        {starters.has(player.number) && <span className="squad-xi">XI</span>}
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -107,8 +124,9 @@ function SquadView({ teamId, onClose }: { teamId: string; onClose: () => void })
         </div>
 
         <p className="squad-note">
-          XI marks the starting eleven the match engine picks. Caps are from the published
-          pre-tournament squad list.
+          Tap a player for his card. XI marks the starting eleven the match engine picks, and caps
+          are from the published pre-tournament squad list. World stars also come as Prime 99
+          special editions.
         </p>
       </div>
     </div>
@@ -143,6 +161,9 @@ export function TeamSelect({ mode, onBack, onConfirm }: TeamSelectProps) {
   const [group, setGroup] = useState<string>('All');
   const [query, setQuery] = useState('');
   const [squadTeamId, setSquadTeamId] = useState<string | null>(null);
+  const [cardOpen, setCardOpen] = useState<{ teamId: string; number: number } | null>(null);
+
+  const openCard = cardOpen ? findCard(cardOpen.teamId, cardOpen.number) : null;
 
   const teams = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -254,7 +275,15 @@ export function TeamSelect({ mode, onBack, onConfirm }: TeamSelectProps) {
 
       {teams.length === 0 && <p className="empty">No nation matches that search.</p>}
 
-      {squadTeamId && <SquadView teamId={squadTeamId} onClose={() => setSquadTeamId(null)} />}
+      {squadTeamId && (
+        <SquadView
+          teamId={squadTeamId}
+          onClose={() => setSquadTeamId(null)}
+          onOpenCard={(number) => setCardOpen({ teamId: squadTeamId, number })}
+        />
+      )}
+
+      {openCard && <PlayerCardOverlay card={openCard} onClose={() => setCardOpen(null)} />}
 
       <div className="select-bar">
         <div className="select-summary">
