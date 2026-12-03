@@ -500,7 +500,7 @@ export default function App() {
           zoom={settings.cameraZoom}
           cameraAngle={settings.cameraAngle}
           onCameraAngle={(cameraAngle) =>
-            setSettings((value) => ({ ...value, cameraAngle }))
+            setSettings((value) => ({ ...value, cameraAngle, cameraAngleChosen: true }))
           }
           quality={settings.quality}
           onFinish={finishMatch}

@@ -17,6 +17,8 @@ export interface Settings {
   cameraZoom: number;
   /** Broadcast camera the match opens with. */
   cameraAngle: CameraAngle;
+  /** True once the player picks an angle, so a changed default still reaches them. */
+  cameraAngleChosen: boolean;
   quality: Quality;
 }
 
@@ -24,7 +26,8 @@ const DEFAULT_SETTINGS: Settings = {
   sound: true,
   halfSeconds: 120,
   cameraZoom: 0.55,
-  cameraAngle: 'follow',
+  cameraAngle: 'sideline',
+  cameraAngleChosen: false,
   quality: 'high'
 };
 
@@ -123,7 +126,16 @@ export class SaveManager {
   }
 
   static getSettings(): Settings {
-    return { ...DEFAULT_SETTINGS, ...(this.read<Partial<Settings>>(SETTINGS_KEY) ?? {}) };
+    const stored = this.read<Partial<Settings>>(SETTINGS_KEY) ?? {};
+    return {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      // Until the player picks an angle, follow the current default instead of
+      // the value an older build auto-saved on load.
+      cameraAngle: stored.cameraAngleChosen
+        ? stored.cameraAngle ?? DEFAULT_SETTINGS.cameraAngle
+        : DEFAULT_SETTINGS.cameraAngle
+    };
   }
 
   static saveSettings(settings: Settings): void {

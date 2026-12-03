@@ -1244,12 +1244,38 @@ SaveManager.clearCareer();
 check(SaveManager.getCareer() === null, 'clearing the save removes the career');
 
 const settings = SaveManager.getSettings();
+check(settings.cameraAngle === 'sideline', 'sideline is the default camera angle');
+// Older builds auto-saved the old follow default; that must not pin players there.
+localWindow.localStorage.setItem(
+  'wc26.settings.v1',
+  JSON.stringify({
+    sound: true,
+    halfSeconds: 120,
+    cameraZoom: 0.55,
+    cameraAngle: 'follow',
+    quality: 'high'
+  })
+);
+check(
+  SaveManager.getSettings().cameraAngle === 'sideline',
+  'an angle nobody picked follows the new default'
+);
 SaveManager.saveSettings({
   ...settings,
   sound: false,
   halfSeconds: 60,
   cameraZoom: 0.3,
-  cameraAngle: 'sideline'
+  cameraAngle: 'follow',
+  cameraAngleChosen: true
+});
+check(SaveManager.getSettings().cameraAngle === 'follow', 'a picked camera angle overrides the default');
+SaveManager.saveSettings({
+  ...settings,
+  sound: false,
+  halfSeconds: 60,
+  cameraZoom: 0.3,
+  cameraAngle: 'sideline',
+  cameraAngleChosen: true
 });
 const reloaded = SaveManager.getSettings();
 check(reloaded.sound === false && reloaded.halfSeconds === 60, 'settings persist');
