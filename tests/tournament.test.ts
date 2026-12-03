@@ -1244,10 +1244,17 @@ SaveManager.clearCareer();
 check(SaveManager.getCareer() === null, 'clearing the save removes the career');
 
 const settings = SaveManager.getSettings();
-SaveManager.saveSettings({ ...settings, sound: false, halfSeconds: 60, cameraZoom: 0.3 });
+SaveManager.saveSettings({
+  ...settings,
+  sound: false,
+  halfSeconds: 60,
+  cameraZoom: 0.3,
+  cameraAngle: 'sideline'
+});
 const reloaded = SaveManager.getSettings();
 check(reloaded.sound === false && reloaded.halfSeconds === 60, 'settings persist');
 check(reloaded.cameraZoom === 0.3, 'camera zoom preference persists');
+check(reloaded.cameraAngle === 'sideline', 'camera angle preference persists');
 check(reloaded.quality === 'high', 'graphics quality falls back to a valid default');
 
 console.log(`\n${passes} passed, ${failures} failed\n`);

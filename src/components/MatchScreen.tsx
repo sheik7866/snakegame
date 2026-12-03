@@ -7,6 +7,7 @@ import { Flag } from './Flag';
 import { MatchReport } from './MatchReport';
 import { PlayerPortrait } from './PlayerPortrait';
 import { MatchScene, type Quality } from '../three/MatchScene';
+import type { CameraAngle } from '../save/SaveManager';
 import {
   FIELD,
   MAX_SUBSTITUTIONS,
@@ -27,7 +28,9 @@ interface MatchScreenProps {
   homeLineup?: number[];
   awayLineup?: number[];
   zoom?: number;
+  cameraAngle?: CameraAngle;
   quality?: Quality;
+  onCameraAngle?: (angle: CameraAngle) => void;
   onFinish: (result: MatchResult) => void;
   onQuit: () => void;
 }
@@ -46,7 +49,9 @@ export function MatchScreen({
   homeLineup,
   awayLineup,
   zoom: initialZoom = 0.55,
+  cameraAngle: initialCameraAngle = 'follow',
   quality = 'high',
+  onCameraAngle,
   onFinish,
   onQuit
 }: MatchScreenProps) {
@@ -54,7 +59,7 @@ export function MatchScreen({
   const [paused, setPaused] = useState(false);
   const [intro, setIntro] = useState(true);
   const [zoom, setZoom] = useState(initialZoom);
-  const [sideline, setSideline] = useState(false);
+  const [cameraAngle, setCameraAngle] = useState<CameraAngle>(initialCameraAngle);
   const [card, setCard] = useState<SimCard | null>(null);
   const [subsOpen, setSubsOpen] = useState(false);
   const [outNumber, setOutNumber] = useState<number | null>(null);
@@ -307,6 +312,14 @@ export function MatchScreen({
     closeSubs();
   };
 
+  const chooseCameraAngle = useCallback(
+    (angle: CameraAngle) => {
+      setCameraAngle(angle);
+      onCameraAngle?.(angle);
+    },
+    [onCameraAngle]
+  );
+
   return (
     <div className={`match-screen ${practice ? 'is-practice' : ''}`}>
       <div className="pitch-wrap pitch-wrap-3d" onWheel={onWheel}>
@@ -315,7 +328,7 @@ export function MatchScreen({
           zoom={zoom}
           quality={quality}
           revision={sim.squadVersion}
-          sideline={sideline}
+          sideline={cameraAngle === 'sideline'}
         />
 
         <div className="match-topbar">
@@ -488,17 +501,17 @@ export function MatchScreen({
                 <span>Angle</span>
                 <button
                   type="button"
-                  className={sideline ? '' : 'is-active'}
-                  aria-pressed={!sideline}
-                  onClick={() => setSideline(false)}
+                  className={cameraAngle === 'follow' ? 'is-active' : ''}
+                  aria-pressed={cameraAngle === 'follow'}
+                  onClick={() => chooseCameraAngle('follow')}
                 >
                   Follow
                 </button>
                 <button
                   type="button"
-                  className={sideline ? 'is-active' : ''}
-                  aria-pressed={sideline}
-                  onClick={() => setSideline(true)}
+                  className={cameraAngle === 'sideline' ? 'is-active' : ''}
+                  aria-pressed={cameraAngle === 'sideline'}
+                  onClick={() => chooseCameraAngle('sideline')}
                 >
                   Sideline
                 </button>

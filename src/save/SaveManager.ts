@@ -8,11 +8,15 @@ const TEAMS_KEY = 'wc26.teams.v1';
 const CAREER_KEY = 'wc26.career.v1';
 const LINEUPS_KEY = 'wc26.lineups.v1';
 
+export type CameraAngle = 'follow' | 'sideline';
+
 export interface Settings {
   sound: boolean;
   halfSeconds: number;
   /** 0 = wide broadcast camera, 1 = tight. */
   cameraZoom: number;
+  /** Broadcast camera the match opens with. */
+  cameraAngle: CameraAngle;
   quality: Quality;
 }
 
@@ -20,6 +24,7 @@ const DEFAULT_SETTINGS: Settings = {
   sound: true,
   halfSeconds: 120,
   cameraZoom: 0.55,
+  cameraAngle: 'follow',
   quality: 'high'
 };
 

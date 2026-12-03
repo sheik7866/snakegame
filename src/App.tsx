@@ -498,6 +498,10 @@ export default function App() {
           homeLineup={lineups[view.home.id]}
           awayLineup={lineups[view.away.id]}
           zoom={settings.cameraZoom}
+          cameraAngle={settings.cameraAngle}
+          onCameraAngle={(cameraAngle) =>
+            setSettings((value) => ({ ...value, cameraAngle }))
+          }
           quality={settings.quality}
           onFinish={finishMatch}
           onQuit={quitMatch}

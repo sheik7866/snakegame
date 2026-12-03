@@ -21,7 +21,7 @@ Open the URL in a desktop or mobile browser with WebGL. No backend, accounts or 
 needed: saves live in `localStorage`.
 
 ```bash
-npm test           # 154 headless checks: tournament, 3D match engine, referee, career, saves
+npm test           # 155 headless checks: tournament, 3D match engine, referee, career, saves
 npm run build      # typecheck + production build into dist/
 npm run preview    # serve the production build
 ```
@@ -37,7 +37,7 @@ npm run preview    # serve the production build
 | Sprint | `Shift` | **Sprint** (hold) |
 | Pause | `P` / `Esc` | Pause button |
 | Camera zoom | Mouse wheel, `[` `]`, on-screen buttons | Zoom buttons |
-| Camera angle | Pause menu | Pause → **Follow** / **Sideline** |
+| Camera angle | Pause menu | Pause → **Follow** / **Sideline** (remembered) |
 
 Movement is camera-relative: forward always attacks the goal in front of you. Control automatically
 switches to the teammate nearest the ball (or whoever wins possession). Defend sends the nearest
