@@ -600,19 +600,54 @@ export class MatchSimulation {
     if (sprint) player.stamina = Math.max(0, player.stamina - dt * 0.055);
     else player.stamina = Math.min(1, player.stamina + dt * 0.09);
 
-    const speed = this.baseSpeed(player, sprint);
-    const accel = length > 0.1 ? 34 : 26;
-    const targetX = length > 0.1 ? (dir.x / length) * speed : 0;
-    const targetZ = length > 0.1 ? (dir.z / length) * speed : 0;
-    player.vel.x += clamp(targetX - player.vel.x, -accel * dt, accel * dt);
-    player.vel.z += clamp(targetZ - player.vel.z, -accel * dt, accel * dt);
+    // The stick is analogue: a gentle tilt walks, a full tilt runs.
+    const touch = clamp(length, 0, 1);
+    const top = this.baseSpeed(player, sprint) * touch;
+    const turn = length > 0.1 ? this.sharpTurnPenalty(player, dir.x, dir.z) : 1;
+    const targetX = length > 0.1 ? (dir.x / length) * top * turn : 0;
+    const targetZ = length > 0.1 ? (dir.z / length) * top * turn : 0;
+    this.accelerate(player, targetX, targetZ, dt, length > 0.1);
   }
 
   private baseSpeed(player: SimPlayer, sprint: boolean): number {
     const team = player.side === 'home' ? this.home : this.away;
     const quality = this.teamSpeed(player.side) * (0.97 + (team.ratings.attack - 75) / 900);
-    const base = player.isGK ? 5.9 : 7.15;
-    return (sprint ? base * 1.36 : base) * quality;
+    // A jog is around 21 km/h; sprinting tops out near 30 km/h, and keepers
+    // are a little slower than outfield players.
+    const base = player.isGK ? 5.2 : 5.9;
+    return (sprint ? base * (player.isGK ? 1.22 : 1.44) : base) * quality;
+  }
+
+  /** Cutting back against your own momentum costs speed, as it does on grass. */
+  private sharpTurnPenalty(player: SimPlayer, desiredX: number, desiredZ: number): number {
+    const speed = Math.hypot(player.vel.x, player.vel.z);
+    const desired = Math.hypot(desiredX, desiredZ);
+    if (speed < 0.8 || desired < 0.001) return 1;
+    const dot = (player.vel.x * desiredX + player.vel.z * desiredZ) / (speed * desired);
+    return clamp(0.45 + 0.55 * ((dot + 1) / 2), 0.45, 1);
+  }
+
+  /**
+   * Ease velocity toward a target at a human rate. Getting up to speed takes
+   * about a second; slowing down and stopping is a little quicker.
+   */
+  private accelerate(
+    player: SimPlayer,
+    targetX: number,
+    targetZ: number,
+    dt: number,
+    moving: boolean
+  ): void {
+    const speed = Math.hypot(player.vel.x, player.vel.z);
+    const dvx = targetX - player.vel.x;
+    const dvz = targetZ - player.vel.z;
+    const dv = Math.hypot(dvx, dvz);
+    if (dv < 0.0001) return;
+    const targetSpeed = Math.hypot(targetX, targetZ);
+    const rate = !moving || targetSpeed < 0.2 || targetSpeed < speed ? 9.5 : 6.5;
+    const step = Math.min(dv, rate * dt);
+    player.vel.x += (dvx / dv) * step;
+    player.vel.z += (dvz / dv) * step;
   }
 
   private steer(player: SimPlayer, target: Vec2, sprint: boolean, dt: number): void {
@@ -632,11 +667,10 @@ export class MatchSimulation {
     }
     // Arrive smoothly rather than overshooting the target.
     const scale = clamp(distance / 4, 0.25, 1);
-    const targetX = (dx / distance) * speed * scale;
-    const targetZ = (dz / distance) * speed * scale;
-    const accel = 30;
-    player.vel.x += clamp(targetX - player.vel.x, -accel * dt, accel * dt);
-    player.vel.z += clamp(targetZ - player.vel.z, -accel * dt, accel * dt);
+    const turn = this.sharpTurnPenalty(player, dx, dz);
+    const targetX = (dx / distance) * speed * scale * turn;
+    const targetZ = (dz / distance) * speed * scale * turn;
+    this.accelerate(player, targetX, targetZ, dt, true);
   }
 
   private integrate(player: SimPlayer, dt: number): void {
@@ -655,7 +689,7 @@ export class MatchSimulation {
       let delta = target - player.facing;
       while (delta > Math.PI) delta -= Math.PI * 2;
       while (delta < -Math.PI) delta += Math.PI * 2;
-      player.facing += delta * Math.min(1, dt * 14);
+      player.facing += delta * Math.min(1, dt * 10);
     }
   }
 
@@ -993,7 +1027,8 @@ export class MatchSimulation {
     const dx = target.pos.x - from.pos.x;
     const dz = target.pos.z - from.pos.z;
     const distance = Math.hypot(dx, dz) || 1;
-    const speed = clamp(distance * 1.15, 12, 25);
+    // Pace the pass so it arrives at the target even with grass slowing it.
+    const speed = clamp(7.5 + distance * 0.38, 9, 24);
     const lead = 0.18;
     const aimX = target.pos.x + target.vel.x * lead - from.pos.x;
     const aimZ = target.pos.z + target.vel.z * lead - from.pos.z;
@@ -1213,21 +1248,35 @@ export class MatchSimulation {
     }
 
     this.ball.vel.y -= 9.81 * dt;
+    const flightSpeed = Math.hypot(this.ball.vel.x, this.ball.vel.y, this.ball.vel.z);
+    if (this.ball.pos.y > 0.2) {
+      // Quadratic air drag: noticeable on long balls, almost nothing on short passes.
+      const drag = Math.max(0, 1 - 0.008 * flightSpeed * dt);
+      this.ball.vel.x *= drag;
+      this.ball.vel.y *= drag;
+      this.ball.vel.z *= drag;
+    }
     this.ball.pos.x += this.ball.vel.x * dt;
     this.ball.pos.y += this.ball.vel.y * dt;
     this.ball.pos.z += this.ball.vel.z * dt;
 
     if (this.ball.pos.y <= 0.12) {
       this.ball.pos.y = 0.12;
-      if (this.ball.vel.y < -0.6) this.ball.vel.y = -this.ball.vel.y * 0.48;
-      else this.ball.vel.y = 0;
-      const friction = Math.max(0, 1 - 1.35 * dt);
-      this.ball.vel.x *= friction;
-      this.ball.vel.z *= friction;
-    } else {
-      const drag = Math.max(0, 1 - 0.09 * dt);
-      this.ball.vel.x *= drag;
-      this.ball.vel.z *= drag;
+      if (this.ball.vel.y < -0.6) {
+        // Firm turf takes a little pace out of the bounce and the roll.
+        this.ball.vel.y = -this.ball.vel.y * 0.55;
+        this.ball.vel.x *= 0.9;
+        this.ball.vel.z *= 0.9;
+      } else {
+        this.ball.vel.y = 0;
+        const rolling = Math.hypot(this.ball.vel.x, this.ball.vel.z);
+        if (rolling > 0.0001) {
+          // Constant rolling resistance, so a well-weighted pass still reaches.
+          const drop = Math.min(rolling, 2.1 * dt);
+          this.ball.vel.x -= (this.ball.vel.x / rolling) * drop;
+          this.ball.vel.z -= (this.ball.vel.z / rolling) * drop;
+        }
+      }
     }
 
     this.checkGoal();

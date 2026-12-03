@@ -481,6 +481,9 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
   }, []);
 
   const phases = useRef<Float32Array>(new Float32Array(count));
+  const previousFacing = useRef<Float32Array>(new Float32Array(count));
+  const previousSpeed = useRef<Float32Array>(new Float32Array(count));
+  const banks = useRef<Float32Array>(new Float32Array(count));
   const cardsSeen = useRef(0);
   const cardFlash = useRef<{ side: 'home' | 'away'; number: number; until: number } | null>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
@@ -602,12 +605,15 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       const layout = sideSlots[index];
       const yaw = player.facing;
       const speed = Math.hypot(player.vel.x, player.vel.z);
-      const stride = Math.min(1, speed / 6.8);
-      phases.current[index] += delta * (4.1 + speed * 1.65);
+      const gait = Math.min(1, speed / 0.7);
+      const stride = Math.min(1, speed / 8.2);
+      // Cadence follows ground speed so the feet plant instead of sliding.
+      phases.current[index] += speed * 3.05 * delta;
       const cycle = phases.current[index];
+      const amplitude = (0.08 + 0.68 * stride) * gait;
 
-      const swing = (0.06 + 0.66 * stride) * Math.sin(cycle);
-      const swingRight = (0.06 + 0.66 * stride) * Math.sin(cycle + Math.PI);
+      const swing = amplitude * Math.sin(cycle);
+      const swingRight = amplitude * Math.sin(cycle + Math.PI);
       const kneeLeft = Math.max(0, swing) * 1.15 + 0.035;
       const kneeRight = Math.max(0, swingRight) * 1.15 + 0.035;
       const ankleLeft = -(swing + kneeLeft) * 0.62;
@@ -615,13 +621,30 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       const armLeft = -swing * 0.82;
       const armRight = -swingRight * 0.82;
       const elbowBend = -0.16 - stride * 0.62;
-      const bob = Math.abs(Math.sin(cycle * 2)) * 0.036 * stride;
-      const lean = Math.min(0.22, speed * 0.026) + stride * 0.03;
+      const bob = Math.abs(Math.sin(cycle * 2)) * 0.036 * stride * gait;
+
+      // Lean into acceleration and bank into turns like a runner.
+      const accel = (speed - previousSpeed.current[index]) / Math.max(delta, 1 / 240);
+      previousSpeed.current[index] = speed;
+      const push = Math.max(-0.05, Math.min(0.1, accel * 0.012));
+      const idle = 1 - gait;
+      const breathe = Math.sin(state.clock.elapsedTime * 1.9 + index) * 0.012 * idle;
+      const lean = Math.min(0.24, speed * 0.028) + push;
+
+      let turned = yaw - previousFacing.current[index];
+      while (turned > Math.PI) turned -= Math.PI * 2;
+      while (turned < -Math.PI) turned += Math.PI * 2;
+      previousFacing.current[index] = yaw;
+      const turnRate = turned / Math.max(delta, 1 / 240);
+      const targetBank = Math.max(-0.22, Math.min(0.22, -turnRate * Math.min(speed, 8) * 0.012));
+      banks.current[index] += (targetBank - banks.current[index]) * Math.min(1, delta * 8);
 
       rig.root.position.set(player.pos.x, look.height + bob, player.pos.z);
       rig.root.rotation.set(0, yaw, 0);
       rig.root.scale.setScalar(look.height);
-      rig.upper.rotation.x = lean;
+      rig.upper.rotation.x = lean + breathe;
+      // Bank the torso into the turn; the legs stay under the body.
+      rig.upper.rotation.z = banks.current[index];
 
       rig.hipLeft.rotation.x = swing;
       rig.hipRight.rotation.x = swingRight;

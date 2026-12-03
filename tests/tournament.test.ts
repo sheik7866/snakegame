@@ -331,6 +331,31 @@ check(
   'training mode lets you drive the man you control'
 );
 
+const locomotion = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600,
+  practice: true
+});
+for (let frame = 0; frame < 100; frame += 1) locomotion.update(1 / 60);
+locomotion.input.forward = 1;
+locomotion.input.sprint = true;
+for (let frame = 0; frame < 6; frame += 1) locomotion.update(1 / 60);
+const locomotionRunner = locomotion.players[locomotion.controlledId];
+const earlySpeed = Math.hypot(locomotionRunner.vel.x, locomotionRunner.vel.z);
+check(earlySpeed < 2.5, 'players build up speed instead of snapping to top speed');
+for (let frame = 0; frame < 90; frame += 1) locomotion.update(1 / 60);
+const sprintSpeed = Math.hypot(locomotionRunner.vel.x, locomotionRunner.vel.z);
+check(sprintSpeed > 7 && sprintSpeed < 10, 'a full sprint tops out at a realistic speed');
+locomotion.input.sprint = false;
+locomotion.input.forward = 0;
+for (let frame = 0; frame < 90; frame += 1) locomotion.update(1 / 60);
+check(
+  Math.hypot(locomotionRunner.vel.x, locomotionRunner.vel.z) < 0.2,
+  'players take a moment to slow to a stop'
+);
+
 const switchGame = new MatchSimulation({
   home: getTeam('ESP'),
   away: getTeam('GER'),

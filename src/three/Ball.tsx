@@ -87,16 +87,18 @@ export function Ball({ ball, shadows }: { ball: SimBall; shadows: boolean }) {
   const mesh = useRef<THREE.Mesh>(null);
   const texture = useMemo(() => ballTexture(), []);
   useEffect(() => () => texture.dispose(), [texture]);
-  const spin = useRef(0);
+  const rollAxis = useRef(new THREE.Vector3());
 
   useFrame((_, delta) => {
     const node = mesh.current;
     if (!node) return;
     node.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
     const speed = Math.hypot(ball.vel.x, ball.vel.z);
-    spin.current += (speed / 0.22) * delta;
-    node.rotation.x += delta * speed * 1.6;
-    node.rotation.z = spin.current * 0.35;
+    if (speed > 0.01) {
+      // Roll around the axis perpendicular to travel, matching the ground speed.
+      rollAxis.current.set(ball.vel.z, 0, -ball.vel.x).normalize();
+      node.rotateOnWorldAxis(rollAxis.current, (speed * delta) / 0.22);
+    }
   });
 
   return (

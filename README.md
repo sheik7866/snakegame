@@ -21,7 +21,7 @@ Open the URL in a desktop or mobile browser with WebGL. No backend, accounts or 
 needed: saves live in `localStorage`.
 
 ```bash
-npm test           # 158 headless checks: tournament, 3D match engine, referee, career, saves
+npm test           # 161 headless checks: tournament, 3D match engine, referee, career, saves
 npm run build      # typecheck + production build into dist/
 npm run preview    # serve the production build
 ```
