@@ -49,7 +49,7 @@ export function MatchScreen({
   awaySuspended = 0,
   homeLineup,
   awayLineup,
-  zoom: initialZoom = 0.55,
+  zoom: initialZoom = 0.75,
   cameraAngle: initialCameraAngle = 'follow',
   quality = 'high',
   onCameraAngle,

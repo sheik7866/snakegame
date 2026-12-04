@@ -97,7 +97,9 @@ export function SettingsScreen({ settings, onChange, onBack, onClearSaves }: Set
               max={1}
               step={0.05}
               value={settings.cameraZoom}
-              onChange={(event) => update({ cameraZoom: Number(event.target.value) })}
+              onChange={(event) =>
+                update({ cameraZoom: Number(event.target.value), cameraZoomChosen: true })
+              }
             />
             <span>{Math.round(settings.cameraZoom * 100)}%</span>
           </div>

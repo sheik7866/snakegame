@@ -42,7 +42,9 @@ export function CameraRig({ sim, zoom, sideline = false }: CameraRigProps) {
       );
       desired.current.set(focusX, 15.5 - zoom * 2.5, side * (FIELD.halfWidth + 16));
       lookAt.current.set(focusX, 1.25, 0);
-      targetFov = 60 - zoom * 8;
+      // The lens narrows with the zoom, so the stand camera pulls the action
+      // closer too instead of only dipping towards the touchline.
+      targetFov = 60 - zoom * 14;
     } else {
       const attack = sim.userSide === 'home' ? 1 : -1;
       const focusX = ball.x * 0.74 + controlled.pos.x * 0.26;

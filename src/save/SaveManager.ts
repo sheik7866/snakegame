@@ -15,6 +15,8 @@ export interface Settings {
   halfSeconds: number;
   /** 0 = wide broadcast camera, 1 = tight. */
   cameraZoom: number;
+  /** True once the player moves the zoom slider, so a changed default still reaches them. */
+  cameraZoomChosen: boolean;
   /** Broadcast camera the match opens with. */
   cameraAngle: CameraAngle;
   /** True once the player picks an angle, so a changed default still reaches them. */
@@ -25,7 +27,8 @@ export interface Settings {
 const DEFAULT_SETTINGS: Settings = {
   sound: true,
   halfSeconds: 120,
-  cameraZoom: 0.55,
+  cameraZoom: 0.75,
+  cameraZoomChosen: false,
   cameraAngle: 'sideline',
   cameraAngleChosen: false,
   quality: 'high'
@@ -130,8 +133,11 @@ export class SaveManager {
     return {
       ...DEFAULT_SETTINGS,
       ...stored,
-      // Until the player picks an angle, follow the current default instead of
-      // the value an older build auto-saved on load.
+      // Until the player picks a zoom or an angle, follow the current default
+      // instead of the value an older build auto-saved on load.
+      cameraZoom: stored.cameraZoomChosen
+        ? stored.cameraZoom ?? DEFAULT_SETTINGS.cameraZoom
+        : DEFAULT_SETTINGS.cameraZoom,
       cameraAngle: stored.cameraAngleChosen
         ? stored.cameraAngle ?? DEFAULT_SETTINGS.cameraAngle
         : DEFAULT_SETTINGS.cameraAngle
