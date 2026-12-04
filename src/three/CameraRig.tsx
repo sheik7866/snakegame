@@ -41,9 +41,9 @@ export function CameraRig({ sim, zoom, sideline = false }: CameraRigProps) {
         FIELD.halfLength - 5
       );
       desired.current.set(focusX, 15.5 - zoom * 2.5, side * (FIELD.halfWidth + 16));
-      lookAt.current.set(focusX, 1.25, 0);
-      // The lens narrows with the zoom, so the stand camera pulls the action
-      // closer too instead of only dipping towards the touchline.
+      lookAt.current.set(focusX, 1.25, 15);
+      // The lens narrows with the zoom and the aim tips towards the near half,
+      // so the stand camera frames the action instead of empty grass.
       targetFov = 60 - zoom * 14;
     } else {
       const attack = sim.userSide === 'home' ? 1 : -1;
