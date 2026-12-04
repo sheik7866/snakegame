@@ -6,6 +6,7 @@ import { lookFor } from '../data/playerLook';
 import type { MatchSimulation } from './sim/MatchSimulation';
 import { expressionFor } from './playerExpression';
 import { switchHintScreen } from './switchHint';
+import { shouldJump } from './aerial';
 
 const THIGH_LENGTH = 0.43;
 const CALF_LENGTH = 0.42;
@@ -178,6 +179,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
   const ring = useRef<THREE.Mesh>(null);
   const nextRing = useRef<THREE.Mesh>(null);
   const numberRefs = useRef<(THREE.Mesh | null)[]>([]);
+  /** Jump cycle per player: 0 grounded, 0..1 in the air. */
+  const jumps = useRef<number[]>([]);
 
   const geometries = useMemo(() => {
     const torso = new THREE.CapsuleGeometry(0.225, 0.16, 6, 16);
@@ -642,7 +645,24 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       const targetBank = Math.max(-0.22, Math.min(0.22, -turnRate * Math.min(speed, 8) * 0.012));
       banks.current[index] += (targetBank - banks.current[index]) * Math.min(1, delta * 8);
 
-      rig.root.position.set(player.pos.x, look.height + bob, player.pos.z);
+      // Go up for a ball dropping out of the sky: a header jump layered over
+      // whatever the legs are doing.
+      const jumpPhase = jumps.current[index] ?? 0;
+      let jumpLift = 0;
+      if (jumpPhase > 0) {
+        jumpLift = Math.sin(Math.PI * jumpPhase) * 0.5;
+        // Frozen with the match clock so a pause holds the player mid-air.
+        const next = jumpPhase + (sim.paused ? 0 : delta) / 0.62;
+        jumps.current[index] = next >= 1 ? 0 : next;
+      } else {
+        const aerial = shouldJump(
+          sim.ball.pos.y,
+          Math.hypot(sim.ball.pos.x - player.pos.x, sim.ball.pos.z - player.pos.z)
+        );
+        if (aerial) jumps.current[index] = 0.001;
+      }
+
+      rig.root.position.set(player.pos.x, look.height + bob + jumpLift, player.pos.z);
       rig.root.rotation.set(0, yaw, 0);
       rig.root.scale.setScalar(look.height);
       rig.upper.rotation.x = lean + breathe;
@@ -660,6 +680,14 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       rig.shoulderRight.rotation.set(armRight, 0, 0.11, 'XYZ');
       rig.elbowLeft.rotation.x = elbowBend - Math.max(0, armLeft) * 0.28;
       rig.elbowRight.rotation.x = elbowBend - Math.max(0, armRight) * 0.28;
+
+      if (jumpLift > 0.02) {
+        // Arms up and elbows soft, the way a man climbs for a header.
+        rig.shoulderLeft.rotation.set(-1.55, 0, -0.3, 'XYZ');
+        rig.shoulderRight.rotation.set(-1.55, 0, 0.3, 'XYZ');
+        rig.elbowLeft.rotation.x = -0.35;
+        rig.elbowRight.rotation.x = -0.35;
+      }
 
       /* Action poses ride on top of the run cycle: a struck ball swings the
          kicking leg, a tackle goes to ground, a keeper spreads for a save. */

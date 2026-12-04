@@ -12,6 +12,8 @@ import { TEAMS, TEAMS_BY_GROUP, getTeam } from '../src/data/teams';
 import { lookFor } from '../src/data/playerLook';
 import { ratingsFor } from '../src/data/playerRatings';
 import { expressionFor, type ExpressionContext } from '../src/three/playerExpression';
+import { shouldJump } from '../src/three/aerial';
+import { NET_RIPPLE_DURATION, netRippleOffset } from '../src/three/netRipple';
 import { SaveManager } from '../src/save/SaveManager';
 import {
   FIELD,
@@ -1411,6 +1413,99 @@ window.localStorage.setItem(
 );
 check(SaveManager.getSettings().controlScale === 0.85, 'a tiny control scale clamps to the minimum');
 SaveManager.saveSettings({ ...reloaded, controlScale: 1 });
+
+// The third camera preset persists like the other two, and junk falls back.
+SaveManager.saveSettings({ ...reloaded, cameraAngle: 'close', cameraAngleChosen: true });
+check(SaveManager.getSettings().cameraAngle === 'close', 'the close camera preset persists');
+window.localStorage.setItem(
+  'wc26.settings.v1',
+  JSON.stringify({ ...reloaded, cameraAngle: 'spaceship', cameraAngleChosen: true })
+);
+check(
+  SaveManager.getSettings().cameraAngle === 'sideline',
+  'an unknown camera angle falls back to the default'
+);
+SaveManager.saveSettings({ ...reloaded, cameraAngle: 'sideline', cameraAngleChosen: true });
+
+// Ball curve: a struck ball with spin must bend off a straight line ...
+const curl = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+curl.phase = 'playing';
+for (const player of curl.players) {
+  player.pos = { x: -40, z: -30 };
+  player.vel = { x: 0, z: 0 };
+}
+curl.ball.owner = null;
+curl.ball.pos = { x: 0, y: 2.2, z: 0 };
+curl.ball.vel = { x: 12, y: 3, z: 0 };
+curl.ball.spin = 4;
+for (let frame = 0; frame < 24; frame += 1) curl.update(1 / 60);
+check(curl.ball.pos.z > 0.18, 'a spinning strike bends off a straight line');
+
+// ... and a curling shot still resolves inside the goal rather than sailing
+// away from the physics.
+const curlingShot = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+curlingShot.phase = 'playing';
+for (const player of curlingShot.players) {
+  player.pos = { x: player.side === 'away' ? 10 : -30, z: -30 };
+  player.vel = { x: 0, z: 0 };
+}
+curlingShot.ball.owner = null;
+curlingShot.ball.pos = { x: 35, y: 0.6, z: 0 };
+curlingShot.ball.vel = { x: 25, y: 3.2, z: 1.2 };
+curlingShot.ball.spin = 2.5;
+for (let frame = 0; frame < 90 && curlingShot.phase !== 'goal'; frame += 1) {
+  curlingShot.update(1 / 60);
+}
+check(curlingShot.phase === 'goal', 'a curling shot still finds the goal');
+
+// Shots off the frame register for the net animation and rebound.
+const woodwork = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+woodwork.phase = 'playing';
+for (const player of woodwork.players) {
+  player.pos = { x: -30, z: -30 };
+  player.vel = { x: 0, z: 0 };
+}
+woodwork.ball.owner = null;
+woodwork.ball.pos = { x: 51.4, y: 1, z: FIELD.goalHalfWidth + 0.12 };
+woodwork.ball.vel = { x: 16, y: 0, z: 0 };
+for (let frame = 0; frame < 8; frame += 1) woodwork.update(1 / 60);
+check(woodwork.frameHitAt >= 0 && woodwork.frameHitPos !== null, 'a shot off the post is recorded');
+check(woodwork.ball.vel.x < 0, 'the frame rebounds the ball');
+
+// Header jump trigger: high ball, within reach.
+check(
+  shouldJump(2.2, 0.8) && !shouldJump(1.2, 0.8) && !shouldJump(2.2, 3),
+  'a header jump needs a high ball within reach'
+);
+
+// The net ripple moves near the impact, travels, and is gone afterwards.
+check(
+  netRippleOffset(0.2, 0.5, 0.4) !== 0 && netRippleOffset(0.2, 8, 0.4) === 0,
+  'the net only ripples around the impact'
+);
+check(
+  netRippleOffset(0.15, 0.5, 0.4) !== netRippleOffset(0.55, 0.5, 0.4),
+  'the ripple travels as it settles'
+);
+check(
+  netRippleOffset(NET_RIPPLE_DURATION + 0.1, 0.5, 0.4) === 0,
+  'the net is back at rest once the ripple ends'
+);
 
 console.log(`\n${passes} passed, ${failures} failed\n`);
 if (failures > 0) {

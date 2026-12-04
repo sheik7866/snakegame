@@ -18,6 +18,8 @@ interface MatchSceneProps {
   quality: Quality;
   /** Touchline camera instead of the follow camera. */
   sideline?: boolean;
+  /** Low, close chase camera for a tighter gameplay view. */
+  close?: boolean;
   /** Bumped by the simulation when a substitute takes a shirt. */
   revision?: number;
 }
@@ -47,7 +49,14 @@ function ControlWatcher({
   return null;
 }
 
-export function MatchScene({ sim, zoom, quality, revision = 0, sideline = false }: MatchSceneProps) {
+export function MatchScene({
+  sim,
+  zoom,
+  quality,
+  revision = 0,
+  sideline = false,
+  close = false
+}: MatchSceneProps) {
   const kits = useMemo(() => resolveKits(sim.home, sim.away), [sim.home, sim.away]);
   const [controlledId, setControlledId] = useState(sim.controlledId);
   // Contact shadows rather than a shadow-map pass: much cheaper on modest GPUs.
@@ -83,13 +92,13 @@ export function MatchScene({ sim, zoom, quality, revision = 0, sideline = false 
 
       <SimulationDriver sim={sim} />
       <ControlWatcher sim={sim} onSwitch={setControlledId} />
-      <Stadium quality={quality} />
+      <Stadium quality={quality} sim={sim} />
       <FootShadows sim={sim} />
 
       <Players sim={sim} kits={kits} controlledId={controlledId} revision={revision} />
 
       <Ball ball={sim.ball} shadows={shadows} />
-      <CameraRig sim={sim} zoom={zoom} sideline={sideline} />
+      <CameraRig sim={sim} zoom={zoom} sideline={sideline} close={close} />
     </Canvas>
   );
 }

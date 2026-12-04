@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FIELD } from './sim/MatchSimulation';
+import { FIELD, type MatchSimulation } from './sim/MatchSimulation';
+import { NET_RIPPLE_DURATION, NET_RIPPLE_RADIUS, netRippleOffset } from './netRipple';
 
 /* ───────────────────────────── helpers ───────────────────────────── */
 
@@ -292,7 +293,7 @@ function buildNetGeometry(goalX: number, direction: number): THREE.BufferGeometr
 }
 
 /** Both goals share one merged frame mesh and one merged net mesh. */
-function Goals() {
+function Goals({ sim }: { sim: MatchSimulation }) {
   const { frame, nets } = useMemo(() => {
     const parts: THREE.BufferGeometry[] = [];
     const netParts: THREE.BufferGeometry[] = [];
@@ -335,12 +336,67 @@ function Goals() {
     [frame, nets]
   );
 
+  // The net is a single line mesh; keep its rest shape so a goal can deform it
+  // and let it settle back exactly where it started.
+  const netRef = useRef<THREE.LineSegments>(null);
+  const rest = useMemo(() => {
+    const attribute = nets.getAttribute('position') as THREE.BufferAttribute;
+    return Float32Array.from(attribute.array as Float32Array);
+  }, [nets]);
+  const ripple = useRef({ start: -1, x: 0, y: 1.2, z: 0 });
+  const seen = useRef({ goals: 0, frame: -1 });
+
+  useFrame(() => {
+    const mesh = netRef.current;
+    if (!mesh) return;
+    // Driven by the match clock, so pausing (or a celebration camera) freezes
+    // the net exactly where the ball left it.
+    const now = sim.now;
+    const goals = sim.homeGoals + sim.awayGoals;
+
+    if (goals !== seen.current.goals) {
+      seen.current.goals = goals;
+      ripple.current = { start: now, x: sim.ball.pos.x, y: sim.ball.pos.y + 0.4, z: sim.ball.pos.z };
+    }
+    if (sim.frameHitAt !== seen.current.frame) {
+      seen.current.frame = sim.frameHitAt;
+      if (sim.frameHitPos) {
+        ripple.current = { start: now, ...sim.frameHitPos };
+      }
+    }
+
+    const attribute = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const array = attribute.array as Float32Array;
+    const age = ripple.current.start < 0 ? Infinity : now - ripple.current.start;
+
+    if (age > NET_RIPPLE_DURATION) {
+      if (ripple.current.start >= 0) {
+        array.set(rest);
+        attribute.needsUpdate = true;
+        ripple.current.start = -1;
+      }
+      return;
+    }
+
+    const amplitude = 0.45 * Math.exp(-age * 1.8);
+    const outward = Math.sign(ripple.current.x) || 1;
+    for (let index = 0; index < array.length; index += 3) {
+      const dx = rest[index] - ripple.current.x;
+      const dy = rest[index + 1] - ripple.current.y;
+      const dz = rest[index + 2] - ripple.current.z;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance > NET_RIPPLE_RADIUS) continue;
+      array[index] = rest[index] + outward * netRippleOffset(age, distance, amplitude);
+    }
+    attribute.needsUpdate = true;
+  });
+
   return (
     <group>
       <mesh geometry={frame}>
         <meshStandardMaterial color="#f7fbff" roughness={0.24} metalness={0.12} />
       </mesh>
-      <lineSegments geometry={nets} renderOrder={2}>
+      <lineSegments ref={netRef} geometry={nets} renderOrder={2}>
         <lineBasicMaterial color="#eef5ff" transparent opacity={0.38} toneMapped={false} depthWrite={false} />
       </lineSegments>
     </group>
@@ -924,11 +980,11 @@ function CornerFlags() {
   );
 }
 
-export function Stadium({ quality }: { quality: 'high' | 'balanced' }) {
+export function Stadium({ quality, sim }: { quality: 'high' | 'balanced'; sim: MatchSimulation }) {
   return (
     <group>
       <Pitch />
-      <Goals />
+      <Goals sim={sim} />
       <CornerFlags />
       <Stands quality={quality} />
       <Floodlights />

@@ -337,6 +337,7 @@ export function MatchScreen({
           quality={quality}
           revision={sim.squadVersion}
           sideline={cameraAngle === 'sideline'}
+          close={cameraAngle === 'close'}
         />
 
         <div className="match-topbar">
@@ -522,6 +523,14 @@ export function MatchScreen({
                   onClick={() => chooseCameraAngle('sideline')}
                 >
                   Sideline
+                </button>
+                <button
+                  type="button"
+                  className={cameraAngle === 'close' ? 'is-active' : ''}
+                  aria-pressed={cameraAngle === 'close'}
+                  onClick={() => chooseCameraAngle('close')}
+                >
+                  Close
                 </button>
               </div>
 

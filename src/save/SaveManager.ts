@@ -8,7 +8,11 @@ const TEAMS_KEY = 'wc26.teams.v1';
 const CAREER_KEY = 'wc26.career.v1';
 const LINEUPS_KEY = 'wc26.lineups.v1';
 
-export type CameraAngle = 'follow' | 'sideline';
+export type CameraAngle = 'follow' | 'sideline' | 'close';
+
+const CAMERA_ANGLES: CameraAngle[] = ['follow', 'sideline', 'close'];
+const isCameraAngle = (value: unknown): value is CameraAngle =>
+  CAMERA_ANGLES.includes(value as CameraAngle);
 
 export interface Settings {
   sound: boolean;
@@ -149,9 +153,10 @@ export class SaveManager {
       cameraZoom: stored.cameraZoomChosen
         ? stored.cameraZoom ?? DEFAULT_SETTINGS.cameraZoom
         : DEFAULT_SETTINGS.cameraZoom,
-      cameraAngle: stored.cameraAngleChosen
-        ? stored.cameraAngle ?? DEFAULT_SETTINGS.cameraAngle
-        : DEFAULT_SETTINGS.cameraAngle,
+      cameraAngle:
+        stored.cameraAngleChosen && isCameraAngle(stored.cameraAngle)
+          ? stored.cameraAngle
+          : DEFAULT_SETTINGS.cameraAngle,
       // An old save may predate the control-size setting, or hold junk.
       controlScale: clampControlScale(stored.controlScale)
     };

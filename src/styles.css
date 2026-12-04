@@ -3627,11 +3627,6 @@ body:has(.match-screen) {
   background: linear-gradient(180deg, #4b5d70, #28333f);
 }
 
-@media (orientation: portrait) {
-  .mini-map {
-    display: none;
-  }
-}
 
 /* The full-time report owns the whole screen. */
 .match-screen .match-report,

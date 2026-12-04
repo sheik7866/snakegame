@@ -96,6 +96,8 @@ export const isUnavailable = (player: SimPlayer): boolean => player.sentOff || p
 export interface SimBall {
   pos: { x: number; y: number; z: number };
   vel: { x: number; y: number; z: number };
+  /** Sideways acceleration from the strike: the Magnus bend of a curling ball. */
+  spin: number;
   owner: number | null;
   lastTouch: Side | null;
   /** Id of the last player to touch the ball, used to name the scorer. */
@@ -207,6 +209,7 @@ export class MatchSimulation {
   readonly ball: SimBall = {
     pos: { x: 0, y: 0.12, z: 0 },
     vel: { x: 0, y: 0, z: 0 },
+    spin: 0,
     owner: null,
     lastTouch: 'home',
     lastTouchId: null
@@ -215,6 +218,9 @@ export class MatchSimulation {
 
   phase: SimPhase = 'kickoff';
   message = 'Kick off';
+  /** Sim time of the last shot into the woodwork, and where it struck. */
+  frameHitAt = -1;
+  frameHitPos: { x: number; y: number; z: number } | null = null;
   half: 1 | 2 = 1;
   homeGoals = 0;
   awayGoals = 0;
@@ -1166,11 +1172,20 @@ export class MatchSimulation {
     const aimZ = target.pos.z + target.vel.z * lead - from.pos.z;
     const aimLength = Math.hypot(aimX, aimZ) || 1;
 
+    // A long ball bends in the air. The aim is pulled off line by the drift the
+    // curl will add, so a bending cross still arrives at the man it was for.
+    const curl = reach > 18 ? (Math.random() * 2 - 1) * 1.7 : 0;
+    const bend = 0.5 * curl * lead * lead;
+    const bentX = aimX - bend * (-aimZ / aimLength);
+    const bentZ = aimZ - bend * (aimX / aimLength);
+    const bentLength = Math.hypot(bentX, bentZ) || 1;
+
     this.releaseBall(from, {
-      x: (aimX / aimLength) * speed,
+      x: (bentX / bentLength) * speed,
       y: lift,
-      z: (aimZ / aimLength) * speed
+      z: (bentZ / bentLength) * speed
     });
+    this.ball.spin = curl;
     this.passAim = {
       id: target.id,
       point: { x: target.pos.x + target.vel.x * lead, z: target.pos.z + target.vel.z * lead },
@@ -1397,8 +1412,16 @@ export class MatchSimulation {
     const speed = clamp(27 + team.ratings.attack / 12 - distance * 0.12, 18, 34);
     const flight = Math.max(0.16, distance / speed);
 
+    // A struck ball curls. Pick a sideways acceleration, then aim off by the
+    // drift it will produce, so the bend still arrives inside the frame.
+    const direction = goalX - player.pos.x >= 0 ? 1 : -1;
+    const curve = (Math.random() * 2 - 1) * 3.6;
+    const drift = clamp(0.5 * curve * flight * flight, -1.25, 1.25);
+    const aimedZ =
+      clamp(targetZ - drift * direction, -FIELD.goalHalfWidth - 1, FIELD.goalHalfWidth + 1) -
+      player.pos.z;
     const dx = goalX - player.pos.x;
-    const dz = clamp(targetZ, -FIELD.goalHalfWidth - 1.2, FIELD.goalHalfWidth + 1.2) - player.pos.z;
+    const dz = aimedZ;
     const length = Math.hypot(dx, dz) || 1;
 
     this.releaseBall(player, {
@@ -1406,6 +1429,7 @@ export class MatchSimulation {
       y: (targetY - 0.2 + 4.9 * flight * flight) / flight,
       z: (dz / length) * speed
     });
+    this.ball.spin = curve;
     this.touchLock.set(player.id, this.simTime + 0.35);
     this.shots[player.side] += 1;
     this.emit('kick');
@@ -1428,6 +1452,7 @@ export class MatchSimulation {
       z: from.pos.z + forwardZ * 0.7
     };
     this.ball.vel = velocity;
+    this.ball.spin = 0;
   }
 
   /* ───────────────────────────── ball physics ───────────────────────────── */
@@ -1442,6 +1467,7 @@ export class MatchSimulation {
       this.ball.pos.z = owner.pos.z + forwardZ * 0.62;
       this.ball.pos.y = 0.16;
       this.ball.vel = { x: owner.vel.x, y: 0, z: owner.vel.z };
+      this.ball.spin = 0;
       this.ball.lastTouch = owner.side;
       this.ball.lastTouchId = owner.id;
       return;
@@ -1455,6 +1481,15 @@ export class MatchSimulation {
       this.ball.vel.x *= drag;
       this.ball.vel.y *= drag;
       this.ball.vel.z *= drag;
+    }
+    // Magnus bend: accelerate square to the direction of travel, so a struck
+    // ball curls instead of drifting off line.
+    if (this.ball.pos.y > 0.2 && this.ball.spin !== 0) {
+      const vx = this.ball.vel.x;
+      const vz = this.ball.vel.z;
+      const horizontal = Math.hypot(vx, vz) || 1;
+      this.ball.vel.x += (-vz / horizontal) * this.ball.spin * dt;
+      this.ball.vel.z += (vx / horizontal) * this.ball.spin * dt;
     }
     this.ball.pos.x += this.ball.vel.x * dt;
     this.ball.pos.y += this.ball.vel.y * dt;
@@ -1481,6 +1516,8 @@ export class MatchSimulation {
 
     this.checkGoal();
     if (this.phase !== 'playing') return;
+
+    this.checkFrame();
 
     this.checkOutOfPlay();
     if (this.phase !== 'playing') return;
@@ -1524,6 +1561,34 @@ export class MatchSimulation {
   }
 
   private lastScorer: Side = 'home';
+
+  /** Posts and crossbar: the ball rebounds and the frame records the strike. */
+  private checkFrame(): void {
+    const ball = this.ball;
+    if (Math.abs(ball.pos.x) < FIELD.halfLength - 0.3) return;
+    if (this.simTime - this.frameHitAt < 0.2) return;
+    const goalX = ball.pos.x > 0 ? FIELD.halfLength : -FIELD.halfLength;
+    if (Math.sign(ball.vel.x) !== Math.sign(goalX)) return;
+
+    const post =
+      Math.abs(Math.abs(ball.pos.z) - FIELD.goalHalfWidth) < 0.24 &&
+      ball.pos.y < FIELD.goalHeight - 0.08;
+    const bar =
+      Math.abs(ball.pos.y - FIELD.goalHeight) < 0.2 &&
+      Math.abs(ball.pos.z) < FIELD.goalHalfWidth;
+    if (!post && !bar) return;
+
+    this.frameHitAt = this.simTime;
+    this.frameHitPos = { x: ball.pos.x, y: ball.pos.y, z: ball.pos.z };
+    if (bar) {
+      this.ball.vel.y = -Math.abs(this.ball.vel.y) * 0.5 - 1.4;
+      this.ball.vel.x *= 0.5;
+    } else {
+      this.ball.vel.x = -this.ball.vel.x * 0.42;
+      this.ball.vel.z += (ball.pos.z > 0 ? 1 : -1) * 2.4;
+    }
+    this.ball.spin *= 0.4;
+  }
 
   private checkOutOfPlay(): void {
     const ball = this.ball;
