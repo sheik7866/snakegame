@@ -231,6 +231,13 @@ export class MatchSimulation {
   private switchReadyAt = 0;
   /** When the player was last switched by hand, so presses chain into a cycle. */
   private switchCursorAt = -Infinity;
+  /**
+   * The ball's owner when control was last taken by hand: `undefined` when no
+   * manual pick is standing, `null` while the ball was loose. The automatic
+   * pick stands down until the ball changes hands, so the change button means
+   * "this man" rather than "this man until the engine disagrees".
+   */
+  private manualHoldOwner: number | null | undefined = undefined;
 
   private readonly halfSeconds: number;
   private readonly onFinish?: (result: MatchResult) => void;
@@ -422,6 +429,9 @@ export class MatchSimulation {
     if (!next) return;
     this.setControlled(next.id);
     this.switchCursorAt = this.simTime;
+    // The pick stands until the ball changes hands, so the player keeps the man
+    // he asked for instead of losing him to the automatic switch.
+    this.manualHoldOwner = this.ball.owner;
     this.switchReadyAt = this.simTime + 0.3;
   }
 
@@ -769,6 +779,7 @@ export class MatchSimulation {
     if (this.controlledId === id) return;
     this.controlledId = id;
     this.controlledSince = this.simTime;
+    this.manualHoldOwner = undefined;
   }
 
   private updateControlled(): void {
@@ -785,6 +796,14 @@ export class MatchSimulation {
       return;
     }
     if (best.id === current.id) return;
+    // A man taken by hand keeps control until the ball changes hands. The
+    // automatic pick is only a default, and overriding it is the whole point of
+    // the change button; re-taking him a moment later made the button look
+    // broken.
+    if (this.manualHoldOwner !== undefined) {
+      if (this.ball.owner === this.manualHoldOwner) return;
+      this.manualHoldOwner = undefined;
+    }
     // Hold the man you are driving. With the ball loose, control only moves
     // when a teammate is genuinely on it and you are nowhere near: chasing a
     // pass, a rebound or a knock-down used to hand your player to the AI on

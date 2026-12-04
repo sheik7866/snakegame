@@ -396,6 +396,58 @@ if (rival) {
   check(false, 'there is a teammate to compare control against');
 }
 
+// A man taken with the change button is the player's choice, not a suggestion:
+// the automatic pick used to hand control back within half a second.
+const manualSwitch = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+for (let frame = 0; frame < 130; frame += 1) manualSwitch.update(1 / 60);
+manualSwitch.phase = 'playing';
+manualSwitch.message = '';
+const looseMates = manualSwitch.players.filter(
+  (player) => player.side === 'home' && !player.isGK
+);
+const switchOnBall = looseMates[0];
+const switchRunner = looseMates[1];
+looseMates.forEach((player) => {
+  player.pos = { x: 30 + player.id, z: 20 };
+  player.vel = { x: 0, z: 0 };
+});
+switchOnBall.pos = { x: 0.6, z: 2.4 };
+switchRunner.pos = { x: 0, z: 14 };
+manualSwitch.ball.owner = null;
+manualSwitch.ball.pos = { x: 0, y: 12, z: 0 };
+manualSwitch.ball.vel = { x: 0, y: 0, z: 0 };
+manualSwitch.update(1 / 60);
+manualSwitch.press('switch');
+const picked = manualSwitch.controlledId;
+for (let frame = 0; frame < 60; frame += 1) manualSwitch.update(1 / 60);
+check(
+  picked === switchRunner.id && manualSwitch.controlledId === picked,
+  'a man picked with the change button keeps control'
+);
+const switchTaker = manualSwitch.players.find(
+  (player) => player.side === 'away' && !player.isGK
+);
+if (switchTaker) {
+  // The pick is not permanent: once the ball changes hands it is a normal
+  // pick again, and this one is now nowhere near the play.
+  switchTaker.pos = { x: 4, z: 4 };
+  switchTaker.vel = { x: 0, z: 0 };
+  manualSwitch.ball.owner = switchTaker.id;
+  switchRunner.pos = { x: 40, z: 30 };
+  for (let frame = 0; frame < 30; frame += 1) manualSwitch.update(1 / 60);
+  check(
+    manualSwitch.controlledId === switchOnBall.id,
+    'control goes back to the automatic pick once the ball changes hands'
+  );
+} else {
+  check(false, 'there is an opponent to take the ball');
+}
+
 const keeperBall = new MatchSimulation({
   home: getTeam('ESP'),
   away: getTeam('GER'),
