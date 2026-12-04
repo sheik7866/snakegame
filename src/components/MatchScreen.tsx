@@ -7,6 +7,7 @@ import { Flag } from './Flag';
 import { MatchReport } from './MatchReport';
 import { PlayerPortrait } from './PlayerPortrait';
 import { MatchScene, type Quality } from '../three/MatchScene';
+import { switchHintScreen } from '../three/switchHint';
 import type { CameraAngle } from '../save/SaveManager';
 import {
   FIELD,
@@ -223,6 +224,7 @@ export function MatchScreen({
       if (key === 'j') sim.press('shoot');
       else if (key === ' ') sim.press('pass');
       else if (key === 'k') sim.press('tackle');
+      else if (key === 'q') sim.press('switch');
       else if (key === 'p' || key === 'escape') setPausedBoth(true);
       else if (key === '[') setZoom((value) => Math.max(0, value - 0.1));
       else if (key === ']') setZoom((value) => Math.min(1, value + 0.1));
@@ -535,7 +537,7 @@ export function MatchScreen({
               </div>
 
               <p className="pause-hint">
-                WASD move · Space pass · J shoot · K defend · Shift sprint · [ ] zoom
+                WASD move · Space pass · J shoot · K defend · Q switch player · Shift sprint · [ ] zoom
               </p>
             </div>
           </div>
@@ -661,6 +663,7 @@ export function MatchScreen({
 
         {!result && !intro && !paused && <TouchControls sim={sim} />}
         {!result && !intro && !paused && <MiniMap sim={sim} />}
+        {!result && !intro && !paused && <SwitchHintMarker />}
       </div>
     </div>
   );
@@ -756,6 +759,16 @@ function TouchControls({ sim }: { sim: MatchSimulation }) {
         </button>
         <button
           type="button"
+          className="match-action is-switch"
+          aria-label="Switch player — take the teammate nearest the ball"
+          title="Switch to the teammate nearest the ball"
+          onPointerDown={() => sim.press('switch')}
+        >
+          <b>Q</b>
+          <span>Change</span>
+        </button>
+        <button
+          type="button"
           className="match-action is-tackle"
           aria-label="Defend — close down the ball carrier and tackle"
           title="Close down the ball carrier and tackle"
@@ -826,4 +839,56 @@ function MiniMap({ sim }: { sim: MatchSimulation }) {
       </span>
     </div>
   );
+}
+
+/**
+ * The switch hint ring is drawn on the grass, but the HUD — stick, buttons,
+ * radar, scorebar, banner — is DOM stacked over the canvas, so a teammate who
+ * stands behind any of it loses his ring. This redraws that ring in the page
+ * above them, at the same spot on screen, and only while one of them is in the
+ * way.
+ */
+function SwitchHintMarker() {
+  const marker = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let frame = 0;
+    let boxes: { left: number; top: number; right: number; bottom: number }[] = [];
+    let measuredAt = -Infinity;
+
+    const tick = (now: number) => {
+      frame = requestAnimationFrame(tick);
+      const node = marker.current;
+      const wrap = node?.parentElement;
+      if (!node || !wrap) return;
+      // The controls only move on resize or rotation, so measure them rarely.
+      if (now - measuredAt > 400) {
+        measuredAt = now;
+        boxes = Array.from(
+          document.querySelectorAll(
+            '.touch-controls .stick, .touch-controls .match-action, .mini-map, .match-scorebar, .match-pause, .match-banner'
+          )
+        )
+          .map((element) => element.getBoundingClientRect())
+          .filter((rect) => rect.width > 0 && rect.height > 0);
+      }
+      if (!switchHintScreen.visible) {
+        node.style.opacity = '0';
+        return;
+      }
+      const bounds = wrap.getBoundingClientRect();
+      const x = bounds.left + switchHintScreen.x;
+      const y = bounds.top + switchHintScreen.y;
+      const covered = boxes.some(
+        (rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+      );
+      node.style.opacity = covered ? '1' : '0';
+      node.style.transform = `translate3d(${switchHintScreen.x}px, ${switchHintScreen.y}px, 0)`;
+    };
+
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  return <div className="match-switch-marker" ref={marker} aria-hidden="true" />;
 }

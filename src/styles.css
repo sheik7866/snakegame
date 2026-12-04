@@ -3453,6 +3453,20 @@ body:has(.match-screen) {
   background: radial-gradient(circle at 35% 28%, rgba(92, 200, 255, 0.22), rgba(8, 20, 30, 0.45) 72%);
 }
 
+.match-action.is-switch {
+  top: 50px;
+  left: 4px;
+  width: 50px;
+  height: 50px;
+  border-color: rgba(178, 148, 255, 0.55);
+  background: radial-gradient(circle at 35% 28%, rgba(178, 148, 255, 0.24), rgba(14, 10, 26, 0.5) 72%);
+}
+
+.match-action.is-switch b {
+  font-size: 18px;
+  color: #d9c9ff;
+}
+
 .match-action.is-sprint {
   top: 4px;
   left: 6px;
@@ -3482,6 +3496,24 @@ body:has(.match-screen) {
     transform: scale(0.9);
     transform-origin: bottom right;
   }
+}
+
+/* Copy of the switch ring, drawn over the touch controls when they cover it. */
+.match-switch-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 12;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border: 3px solid #8be9ff;
+  border-radius: 50%;
+  box-shadow: 0 0 12px rgba(139, 233, 255, 0.7), inset 0 0 8px rgba(139, 233, 255, 0.35);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s linear;
+  will-change: transform, opacity;
 }
 
 /* Vertical radar with the attacking indicator, like a mobile football game. */

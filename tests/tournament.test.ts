@@ -217,8 +217,11 @@ let guard = 0;
 while (ko.stage === 'group' && guard++ < 20) {
   const next = TournamentManager.nextPlayerMatch(ko);
   if (!next || next.kind !== 'group') break;
-  const { home, away } = TournamentManager.simulateScore(next.fixture.homeId, next.fixture.awayId, true);
-  TournamentManager.recordGroupResult(ko, next.fixture.id, home, away);
+  // Win these outright rather than rolling a scoreline: a side that finishes
+  // third and misses the eight best thirds gets no round-of-32 tie at all, so
+  // a random group stage occasionally leaves this test with nothing to check.
+  const playerAtHome = next.fixture.homeId === ko.playerTeamId;
+  TournamentManager.recordGroupResult(ko, next.fixture.id, playerAtHome ? 3 : 0, playerAtHome ? 0 : 3);
 }
 check(ko.stage === 'r32', 'group stage rolls into the round of 32');
 
@@ -345,12 +348,21 @@ for (let frame = 0; frame < 6; frame += 1) locomotion.update(1 / 60);
 const locomotionRunner = locomotion.players[locomotion.controlledId];
 const earlySpeed = Math.hypot(locomotionRunner.vel.x, locomotionRunner.vel.z);
 check(earlySpeed < 2.5, 'players build up speed instead of snapping to top speed');
-for (let frame = 0; frame < 90; frame += 1) locomotion.update(1 / 60);
+// Keep the ball with the man under test. With a loose ball the automatic
+// switch hands control to whichever teammate ends up nearest, and this runner
+// is then driven by the AI instead of by the stick we just released.
+for (let frame = 0; frame < 90; frame += 1) {
+  locomotion.ball.owner = locomotionRunner.id;
+  locomotion.update(1 / 60);
+}
 const sprintSpeed = Math.hypot(locomotionRunner.vel.x, locomotionRunner.vel.z);
 check(sprintSpeed > 7 && sprintSpeed < 10, 'a full sprint tops out at a realistic speed');
 locomotion.input.sprint = false;
 locomotion.input.forward = 0;
-for (let frame = 0; frame < 90; frame += 1) locomotion.update(1 / 60);
+for (let frame = 0; frame < 90; frame += 1) {
+  locomotion.ball.owner = locomotionRunner.id;
+  locomotion.update(1 / 60);
+}
 check(
   Math.hypot(locomotionRunner.vel.x, locomotionRunner.vel.z) < 0.2,
   'players take a moment to slow to a stop'

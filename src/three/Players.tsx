@@ -5,6 +5,7 @@ import type { KitBase, KitColors } from '../types';
 import { lookFor } from '../data/playerLook';
 import type { MatchSimulation } from './sim/MatchSimulation';
 import { expressionFor } from './playerExpression';
+import { switchHintScreen } from './switchHint';
 
 const THIGH_LENGTH = 0.43;
 const CALF_LENGTH = 0.42;
@@ -175,6 +176,7 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
   const mouthMesh = useRef<THREE.InstancedMesh>(null);
   const collarMesh = useRef<THREE.InstancedMesh>(null);
   const ring = useRef<THREE.Mesh>(null);
+  const nextRing = useRef<THREE.Mesh>(null);
   const numberRefs = useRef<(THREE.Mesh | null)[]>([]);
 
   const geometries = useMemo(() => {
@@ -492,6 +494,7 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
   const partEuler = useMemo(() => new THREE.Euler(), []);
   const partQuaternion = useMemo(() => new THREE.Quaternion(), []);
   const partMatrix = useMemo(() => new THREE.Matrix4(), []);
+  const hintPoint = useMemo(() => new THREE.Vector3(), []);
 
   useFrame((state, delta) => {
     const players = sim.players;
@@ -809,6 +812,31 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       ring.current.position.set(controlled.pos.x, 0.045, controlled.pos.z);
       ring.current.scale.setScalar(1 + Math.sin(state.clock.elapsedTime * 4) * 0.08);
     }
+
+    // Ring under the man the change button would hand you next.
+    const next = sim.switchHintTarget();
+    if (nextRing.current) {
+      nextRing.current.visible = next !== null;
+      if (next) {
+        nextRing.current.position.set(next.pos.x, 0.04, next.pos.z);
+        nextRing.current.scale.setScalar(1 + Math.sin(state.clock.elapsedTime * 2.6) * 0.06);
+      }
+    }
+    // Where that ring lands on screen, so the HUD can redraw it above the
+    // touch controls when they cover it.
+    if (next) {
+      hintPoint.set(next.pos.x, 0.1, next.pos.z).project(state.camera);
+      switchHintScreen.x = (hintPoint.x * 0.5 + 0.5) * state.size.width;
+      switchHintScreen.y = (-hintPoint.y * 0.5 + 0.5) * state.size.height;
+      switchHintScreen.visible =
+        hintPoint.z < 1 &&
+        switchHintScreen.x >= 0 &&
+        switchHintScreen.x <= state.size.width &&
+        switchHintScreen.y >= 0 &&
+        switchHintScreen.y <= state.size.height;
+    } else {
+      switchHintScreen.visible = false;
+    }
   });
 
   return (
@@ -860,6 +888,11 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       <mesh ref={ring} rotation-x={-Math.PI / 2}>
         <ringGeometry args={[0.52, 0.7, 40]} />
         <meshBasicMaterial color="#ffd166" transparent opacity={0.9} toneMapped={false} />
+      </mesh>
+
+      <mesh ref={nextRing} rotation-x={-Math.PI / 2} visible={false} renderOrder={3}>
+        <ringGeometry args={[0.44, 0.58, 32]} />
+        <meshBasicMaterial color="#8be9ff" transparent opacity={0.85} toneMapped={false} depthWrite={false} />
       </mesh>
     </group>
   );
