@@ -31,6 +31,8 @@ interface MatchScreenProps {
   zoom?: number;
   cameraAngle?: CameraAngle;
   quality?: Quality;
+  /** Touch stick and button scale, 0.85 compact to 1.25 large. */
+  controlScale?: number;
   onCameraAngle?: (angle: CameraAngle) => void;
   onFinish: (result: MatchResult) => void;
   onQuit: () => void;
@@ -52,6 +54,7 @@ export function MatchScreen({
   zoom: initialZoom = 0.75,
   cameraAngle: initialCameraAngle = 'follow',
   quality = 'high',
+  controlScale = 1,
   onCameraAngle,
   onFinish,
   onQuit
@@ -323,7 +326,10 @@ export function MatchScreen({
   );
 
   return (
-    <div className={`match-screen ${practice ? 'is-practice' : ''}`}>
+    <div
+      className={`match-screen ${practice ? 'is-practice' : ''}`}
+      style={{ ['--control-scale' as string]: controlScale } as React.CSSProperties}
+    >
       <div className="pitch-wrap pitch-wrap-3d" onWheel={onWheel}>
         <Scene
           sim={sim}
@@ -822,17 +828,27 @@ function MiniMap({ sim }: { sim: MatchSimulation }) {
           .filter((player) => !player.sentOff && !player.suspended)
           .map((player) => {
             const point = spot(player.pos.z, player.pos.x);
+            const selected = player.id === sim.controlledId;
             return (
-              <circle
-                key={player.id}
-                cx={point.cx}
-                cy={point.cy}
-                r={player.isGK ? 2.6 : 2}
-                className={player.side === user ? 'mini-user' : 'mini-opp'}
-              />
+              <g key={player.id}>
+                {selected && (
+                  <circle
+                    cx={point.cx}
+                    cy={point.cy}
+                    r="4.4"
+                    className="mini-selected"
+                  />
+                )}
+                <circle
+                  cx={point.cx}
+                  cy={point.cy}
+                  r={selected ? 2.8 : player.isGK ? 2.6 : 2}
+                  className={player.side === user ? 'mini-user' : 'mini-opp'}
+                />
+              </g>
             );
           })}
-        <circle cx={ball.cx} cy={ball.cy} r="2.4" className="mini-ball" />
+        <circle cx={ball.cx} cy={ball.cy} r="2.9" className="mini-ball" />
       </svg>
       <span className={`attack-tag ${attacking ? 'is-attacking' : 'is-defending'}`}>
         {attacking ? 'ATTACKING' : 'DEFENDING'}

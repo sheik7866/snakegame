@@ -78,6 +78,10 @@ export interface SimPlayer {
   facing: number;
   stamina: number;
   tackleAt: number;
+  /** Sim time of the last struck ball, for the kick animation. */
+  kickAt: number;
+  /** Sim time of the last goalkeeper save, for the dive animation. */
+  saveAt: number;
   /** Yellow cards shown in this match; the second one is a red. */
   yellow: number;
   /** Sent off in this match and off the pitch. */
@@ -332,6 +336,8 @@ export class MatchSimulation {
           facing: side === 'home' ? Math.PI / 2 : -Math.PI / 2,
           stamina: 1,
           tackleAt: 0,
+          kickAt: 0,
+          saveAt: 0,
           yellow: 0,
           sentOff: false,
           suspended: false
@@ -478,6 +484,8 @@ export class MatchSimulation {
     out.isGK = incoming.role === 'GK';
     out.yellow = 0;
     out.tackleAt = 0;
+    out.kickAt = 0;
+    out.saveAt = 0;
     out.stamina = 1;
     this.subsUsed[side] += 1;
 
@@ -492,6 +500,11 @@ export class MatchSimulation {
     this.substitutions.push(record);
     this.squadVersion += 1;
     return record;
+  }
+
+  /** Match clock in seconds, for animations keyed off recent actions. */
+  get now(): number {
+    return this.simTime;
   }
 
   drainEvents(): SimEventType[] {
@@ -857,6 +870,7 @@ export class MatchSimulation {
       this.ball.owner = player.id;
       this.ball.vel = { x: 0, y: 0, z: 0 };
       player.vel = { x: 0, z: 0 };
+      player.saveAt = this.simTime;
       this.saves[player.side] += 1;
       this.emit('save');
     }
@@ -1398,6 +1412,7 @@ export class MatchSimulation {
   }
 
   private releaseBall(from: SimPlayer, velocity: { x: number; y: number; z: number }): void {
+    from.kickAt = this.simTime;
     this.ball.owner = null;
     this.ball.lastTouch = from.side;
     this.ball.lastTouchId = from.id;

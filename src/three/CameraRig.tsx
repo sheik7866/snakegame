@@ -44,7 +44,12 @@ export function CameraRig({ sim, zoom, sideline = false }: CameraRigProps) {
       lookAt.current.set(focusX, 1.25, 15);
       // The lens narrows with the zoom and the aim tips towards the near half,
       // so the stand camera frames the action instead of empty grass.
-      targetFov = 60 - zoom * 14;
+      // Wide screens have horizontal slack beyond the pitch, so they can carry
+      // a tighter lens without losing the near touchline; squarer viewports
+      // still need the height and keep the wider framing.
+      const aspect = size.width / Math.max(1, size.height);
+      const wide = THREE.MathUtils.clamp((aspect - 1.4) / 0.45, 0, 1);
+      targetFov = 60 - zoom * 14 - wide * 4;
     } else {
       const attack = sim.userSide === 'home' ? 1 : -1;
       const focusX = ball.x * 0.74 + controlled.pos.x * 0.26;
@@ -75,6 +80,12 @@ export function CameraRig({ sim, zoom, sideline = false }: CameraRigProps) {
       first.current = false;
     } else {
       cameraNode.position.lerp(desired.current, smooth);
+    }
+    if (sideline) {
+      // Aim from the camera body, not the target. While the pan catches up the
+      // two sit apart, and aiming at the target yaws the rig enough to tip the
+      // near touchline across the frame.
+      lookAt.current.x = cameraNode.position.x;
     }
     cameraNode.fov += (targetFov - cameraNode.fov) * smooth;
     cameraNode.updateProjectionMatrix();

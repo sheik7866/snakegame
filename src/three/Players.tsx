@@ -661,6 +661,47 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       rig.elbowLeft.rotation.x = elbowBend - Math.max(0, armLeft) * 0.28;
       rig.elbowRight.rotation.x = elbowBend - Math.max(0, armRight) * 0.28;
 
+      /* Action poses ride on top of the run cycle: a struck ball swings the
+         kicking leg, a tackle goes to ground, a keeper spreads for a save. */
+      const now = sim.now;
+      const kickAge = now - player.kickAt;
+      if (kickAge >= 0 && kickAge < 0.34) {
+        const strike = Math.sin(Math.min(1, (kickAge / 0.34) * 1.2) * Math.PI);
+        rig.hipRight.rotation.x = -1.05 * strike;
+        rig.kneeRight.rotation.x = 0.2 + 0.55 * (1 - strike);
+        rig.ankleRight.rotation.x = -0.25 * strike;
+        rig.shoulderLeft.rotation.x = 0.42 * strike;
+        rig.shoulderRight.rotation.x = -0.32 * strike;
+        rig.upper.rotation.x = lean + 0.16 * strike;
+      }
+
+      // tackleAt is a 0.5 s cooldown ahead of the clock; read it back as an age.
+      const tackleAge = 0.5 - (player.tackleAt - now);
+      if (tackleAge >= 0 && tackleAge < 0.5) {
+        const slide = Math.sin(Math.min(1, (tackleAge / 0.5) * 1.4) * Math.PI);
+        rig.root.position.y = look.height * 0.62 + bob;
+        rig.hipRight.rotation.x = -0.95 * slide;
+        rig.kneeRight.rotation.x = 0.1;
+        rig.ankleRight.rotation.x = 0;
+        rig.hipLeft.rotation.x = 0.5 * slide;
+        rig.kneeLeft.rotation.x = 0.9 * slide;
+        rig.upper.rotation.x = lean - 0.35 * slide;
+        rig.shoulderLeft.rotation.x = 0.7 * slide;
+        rig.shoulderRight.rotation.x = -0.7 * slide;
+      }
+
+      const saveAge = now - player.saveAt;
+      if (player.isGK && saveAge >= 0 && saveAge < 0.9) {
+        const reach = Math.sin(Math.min(1, (saveAge / 0.9) * 1.3) * Math.PI);
+        const toBall = sim.ball.pos.z > player.pos.z ? 1 : -1;
+        rig.root.position.y = look.height * (1 - 0.22 * reach) + bob;
+        rig.upper.rotation.z = banks.current[index] - toBall * 0.75 * reach;
+        rig.shoulderLeft.rotation.set(-1.45 * reach, 0, -0.5 - 0.55 * reach, 'XYZ');
+        rig.shoulderRight.rotation.set(-1.45 * reach, 0, 0.5 + 0.55 * reach, 'XYZ');
+        rig.hipLeft.rotation.x = 0.3 * reach * toBall;
+        rig.hipRight.rotation.x = -0.3 * reach * toBall;
+      }
+
       rig.root.updateMatrixWorld(true);
 
       const torso = layout.isGK

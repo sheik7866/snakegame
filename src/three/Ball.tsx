@@ -84,27 +84,50 @@ function ballTexture(): THREE.CanvasTexture {
 }
 
 export function Ball({ ball, shadows }: { ball: SimBall; shadows: boolean }) {
+  const group = useRef<THREE.Group>(null);
   const mesh = useRef<THREE.Mesh>(null);
+  const contact = useRef<THREE.Mesh>(null);
   const texture = useMemo(() => ballTexture(), []);
   useEffect(() => () => texture.dispose(), [texture]);
   const rollAxis = useRef(new THREE.Vector3());
 
   useFrame((_, delta) => {
     const node = mesh.current;
-    if (!node) return;
-    node.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
+    const root = group.current;
+    if (!node || !root) return;
+    root.position.set(ball.pos.x, ball.pos.y, ball.pos.z);
+
+    // Soft contact shadow pinned to the grass, so the ball reads against it.
+    const ground = contact.current;
+    if (ground) {
+      const height = Math.max(0, ball.pos.y);
+      ground.position.y = -height + 0.02;
+      ground.scale.setScalar(1 + height * 0.45);
+      (ground.material as THREE.MeshBasicMaterial).opacity = Math.max(
+        0.05,
+        0.32 - height * 0.13
+      );
+    }
+
     const speed = Math.hypot(ball.vel.x, ball.vel.z);
     if (speed > 0.01) {
       // Roll around the axis perpendicular to travel, matching the ground speed.
+      // Lift adds backspin, so a struck ball keeps turning through the air.
       rollAxis.current.set(ball.vel.z, 0, -ball.vel.x).normalize();
-      node.rotateOnWorldAxis(rollAxis.current, (speed * delta) / 0.22);
+      node.rotateOnWorldAxis(rollAxis.current, ((speed - ball.vel.y * 0.9) * delta) / 0.22);
     }
   });
 
   return (
-    <mesh ref={mesh} castShadow={shadows}>
-      <sphereGeometry args={[0.22, 28, 20]} />
-      <meshStandardMaterial map={texture} roughness={0.34} metalness={0.02} envMapIntensity={0.6} />
-    </mesh>
+    <group ref={group}>
+      <mesh ref={mesh} castShadow={shadows}>
+        <sphereGeometry args={[0.22, 28, 20]} />
+        <meshStandardMaterial map={texture} roughness={0.34} metalness={0.02} envMapIntensity={0.6} />
+      </mesh>
+      <mesh ref={contact} rotation={[-Math.PI / 2, 0, 0]} renderOrder={1}>
+        <circleGeometry args={[0.3, 24]} />
+        <meshBasicMaterial color="#03150b" transparent opacity={0.3} depthWrite={false} />
+      </mesh>
+    </group>
   );
 }

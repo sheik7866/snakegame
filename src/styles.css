@@ -1037,10 +1037,13 @@ button {
   gap: 18px;
   padding: 18px 6px 0;
   user-select: none;
+  /* Scales from the inline --control-scale on .match-screen. */
 }
 
 .stick {
   position: relative;
+  transform: scale(var(--control-scale, 1));
+  transform-origin: left bottom;
   width: 132px;
   height: 132px;
   border-radius: 50%;
@@ -3380,6 +3383,8 @@ body:has(.match-screen) {
   flex: none;
   width: 196px;
   height: 188px;
+  transform: scale(var(--control-scale, 1));
+  transform-origin: right bottom;
 }
 
 .match-action {
@@ -3562,6 +3567,44 @@ body:has(.match-screen) {
   fill: #fff;
   stroke: rgba(0, 0, 0, 0.45);
   stroke-width: 0.7;
+}
+
+.mini-selected {
+  fill: none;
+  stroke: #8be9ff;
+  stroke-width: 1.1;
+  opacity: 0.9;
+  animation: mini-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes mini-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    stroke-width: 0.8;
+  }
+  50% {
+    opacity: 0.95;
+    stroke-width: 1.3;
+  }
+}
+
+/* Thumbs own the bottom edge on a phone, so the radar docks under the
+   scorebar where the controls can never cover it. */
+@media (pointer: coarse), (max-width: 700px) {
+  .match-screen .mini-map {
+    top: calc(58px + env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    bottom: auto;
+    left: auto;
+    width: clamp(58px, 15vw, 78px);
+    transform: none;
+    align-items: flex-end;
+  }
+
+  .mini-map .attack-tag {
+    font-size: 7px;
+  }
 }
 
 .attack-tag {

@@ -396,6 +396,23 @@ if (rival) {
   check(false, 'there is a teammate to compare control against');
 }
 
+// Struck balls stamp the kicker, which is what drives the strike animation.
+const strike = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600,
+  practice: true
+});
+strike.phase = 'playing';
+for (let frame = 0; frame < 30; frame += 1) strike.update(1 / 60);
+const strikeTaker = strike.players[strike.controlledId];
+strike.ball.owner = strikeTaker.id;
+strike.ball.pos = { x: strikeTaker.pos.x, y: 0.2, z: strikeTaker.pos.z };
+strike.press('pass');
+check(strikeTaker.kickAt > 0, 'a struck pass stamps the kicker for the animation');
+check(strike.now >= strikeTaker.kickAt, 'the match clock can be read for action ages');
+
 // A man taken with the change button is the player's choice, not a suggestion:
 // the automatic pick used to hand control back within half a second.
 const manualSwitch = new MatchSimulation({
@@ -1378,6 +1395,22 @@ check(reloaded.sound === false && reloaded.halfSeconds === 60, 'settings persist
 check(reloaded.cameraZoom === 0.3, 'camera zoom preference persists');
 check(reloaded.cameraAngle === 'sideline', 'camera angle preference persists');
 check(reloaded.quality === 'high', 'graphics quality falls back to a valid default');
+
+// Touch control size: round-trips when chosen, and clamps junk in old saves.
+SaveManager.saveSettings({ ...reloaded, controlScale: 1.15 });
+check(SaveManager.getSettings().controlScale === 1.15, 'touch control size persists');
+
+window.localStorage.setItem(
+  'wc26.settings.v1',
+  JSON.stringify({ ...reloaded, controlScale: 9 })
+);
+check(SaveManager.getSettings().controlScale === 1.25, 'an oversized control scale clamps to the maximum');
+window.localStorage.setItem(
+  'wc26.settings.v1',
+  JSON.stringify({ ...reloaded, controlScale: 0.1 })
+);
+check(SaveManager.getSettings().controlScale === 0.85, 'a tiny control scale clamps to the minimum');
+SaveManager.saveSettings({ ...reloaded, controlScale: 1 });
 
 console.log(`\n${passes} passed, ${failures} failed\n`);
 if (failures > 0) {

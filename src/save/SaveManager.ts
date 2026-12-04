@@ -22,6 +22,8 @@ export interface Settings {
   /** True once the player picks an angle, so a changed default still reaches them. */
   cameraAngleChosen: boolean;
   quality: Quality;
+  /** Touch control scale: 0.85 compact, 1 standard, 1.25 large. */
+  controlScale: number;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -31,7 +33,16 @@ const DEFAULT_SETTINGS: Settings = {
   cameraZoomChosen: false,
   cameraAngle: 'sideline',
   cameraAngleChosen: false,
-  quality: 'high'
+  quality: 'high',
+  controlScale: 1
+};
+
+const CONTROL_SCALE_MIN = 0.85;
+const CONTROL_SCALE_MAX = 1.25;
+
+export const clampControlScale = (value: unknown): number => {
+  const scale = typeof value === 'number' && Number.isFinite(value) ? value : 1;
+  return Math.min(CONTROL_SCALE_MAX, Math.max(CONTROL_SCALE_MIN, scale));
 };
 
 export class SaveManager {
@@ -140,7 +151,9 @@ export class SaveManager {
         : DEFAULT_SETTINGS.cameraZoom,
       cameraAngle: stored.cameraAngleChosen
         ? stored.cameraAngle ?? DEFAULT_SETTINGS.cameraAngle
-        : DEFAULT_SETTINGS.cameraAngle
+        : DEFAULT_SETTINGS.cameraAngle,
+      // An old save may predate the control-size setting, or hold junk.
+      controlScale: clampControlScale(stored.controlScale)
     };
   }
 

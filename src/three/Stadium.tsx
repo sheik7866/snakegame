@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FIELD } from './sim/MatchSimulation';
@@ -877,11 +877,59 @@ function Sky() {
   );
 }
 
+/* ───────────────────────────── corner flags ───────────────────────────── */
+
+const CORNERS: [number, number][] = [
+  [-FIELD.halfLength, -FIELD.halfWidth],
+  [-FIELD.halfLength, FIELD.halfWidth],
+  [FIELD.halfLength, -FIELD.halfWidth],
+  [FIELD.halfLength, FIELD.halfWidth]
+];
+
+/** Four flags that ripple in the floodlit air, so the pitch edges breathe. */
+function CornerFlags() {
+  const cloths = useRef<(THREE.Group | null)[]>([]);
+
+  useFrame(({ clock }) => {
+    const time = clock.elapsedTime;
+    cloths.current.forEach((cloth, index) => {
+      if (!cloth) return;
+      cloth.rotation.y = Math.sin(time * 2.1 + index * 1.7) * 0.24 + Math.sin(time * 5.6 + index) * 0.07;
+      cloth.rotation.z = Math.sin(time * 1.7 + index * 0.8) * 0.06;
+    });
+  });
+
+  return (
+    <group>
+      {CORNERS.map(([x, z], index) => (
+        <group key={`${x}:${z}`} position={[x, 0, z]}>
+          <mesh position={[0, 0.75, 0]}>
+            <cylinderGeometry args={[0.018, 0.024, 1.5, 6]} />
+            <meshStandardMaterial color="#e9eef7" roughness={0.6} />
+          </mesh>
+          <group
+            ref={(node) => {
+              cloths.current[index] = node;
+            }}
+            position={[0, 1.2, 0]}
+          >
+            <mesh position={[0.17, 0, 0]}>
+              <planeGeometry args={[0.44, 0.28]} />
+              <meshStandardMaterial color="#ffd166" side={THREE.DoubleSide} roughness={0.8} />
+            </mesh>
+          </group>
+        </group>
+      ))}
+    </group>
+  );
+}
+
 export function Stadium({ quality }: { quality: 'high' | 'balanced' }) {
   return (
     <group>
       <Pitch />
       <Goals />
+      <CornerFlags />
       <Stands quality={quality} />
       <Floodlights />
       <Sky />
