@@ -13,6 +13,10 @@ interface MatchReportProps {
   actionLabel?: string;
   /** The played match's highlights, newest last. */
   highlights?: MatchHighlight[];
+  /** Watch a recorded moment again from the goal camera. */
+  onReplay?: (highlight: MatchHighlight) => void;
+  /** Hidden while a replay is playing over the pitch. */
+  hidden?: boolean;
   onContinue: () => void;
 }
 
@@ -57,6 +61,8 @@ export function MatchReport({
   knockout = false,
   actionLabel,
   highlights = [],
+  onReplay,
+  hidden = false,
   onContinue
 }: MatchReportProps) {
   const [view, setView] = useState<'report' | 'highlights'>('report');
@@ -78,7 +84,7 @@ export function MatchReport({
       : `${result.winner === 'home' ? home.name : away.name} win`;
 
   return (
-    <div className="overlay">
+    <div className={`overlay${hidden ? ' is-hidden' : ''}`}>
       <div className="overlay-card match-report">
         <p className="kicker">{practice ? 'Session over' : 'Full time'}</p>
         <div className="result-score">
@@ -119,28 +125,50 @@ export function MatchReport({
           highlights.length === 0 ? (
             <p className="report-empty highlight-empty">No highlights in this match.</p>
           ) : (
-            <ul className="highlight-list">
-              {highlights.map((highlight, index) => (
-                <li
-                  className={`highlight is-${highlight.kind}`}
-                  key={`${highlight.kind}-${highlight.minute}-${index}`}
-                >
-                  <span className="highlight-minute">{highlight.minute}'</span>
-                  <span className="highlight-tag">
-                    {highlight.kind === 'goal'
+            <>
+              <ul className="highlight-list">
+                {highlights.map((highlight, index) => {
+                  const tag =
+                    highlight.kind === 'goal'
                       ? 'Goal'
                       : highlight.kind === 'save'
                         ? 'Save'
-                        : 'Woodwork'}
-                  </span>
-                  <span className="highlight-team">
-                    {highlight.side === 'home' ? home.code : away.code}
-                  </span>
-                  <span className="highlight-title">{highlight.title}</span>
-                  <span className="highlight-detail">{highlight.detail}</span>
-                </li>
-              ))}
-            </ul>
+                        : 'Woodwork';
+                  const replayable = Boolean(onReplay && highlight.replay);
+                  return (
+                    <li key={`${highlight.kind}-${highlight.minute}-${index}`}>
+                      <button
+                        type="button"
+                        className={`highlight is-${highlight.kind}`}
+                        disabled={!replayable}
+                        aria-label={
+                          replayable
+                            ? `Replay ${tag.toLowerCase()}, ${highlight.minute}': ${highlight.title}`
+                            : undefined
+                        }
+                        onClick={() => onReplay?.(highlight)}
+                      >
+                        <span className="highlight-minute">{highlight.minute}'</span>
+                        <span className="highlight-tag">{tag}</span>
+                        <span className="highlight-team">
+                          {highlight.side === 'home' ? home.code : away.code}
+                        </span>
+                        <span className="highlight-title">{highlight.title}</span>
+                        <span className="highlight-play" aria-hidden="true">
+                          ▶
+                        </span>
+                        <span className="highlight-detail">{highlight.detail}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {highlights.some((highlight) => highlight.replay) && (
+                <p className="highlight-hint">
+                  Pick a moment to watch it again from the goal camera.
+                </p>
+              )}
+            </>
           )
         ) : (
           <div className="report-columns">

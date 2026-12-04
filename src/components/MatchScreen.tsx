@@ -13,6 +13,7 @@ import {
   FIELD,
   MAX_SUBSTITUTIONS,
   MatchSimulation,
+  type MatchHighlight,
   type SimCard,
   type SimSnapshot
 } from '../three/sim/MatchSimulation';
@@ -69,6 +70,8 @@ export function MatchScreen({
   const [outNumber, setOutNumber] = useState<number | null>(null);
   const [inNumber, setInNumber] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [replayHighlight, setReplayHighlight] = useState<MatchHighlight | null>(null);
+  const [replayProgress, setReplayProgress] = useState(0);
   const pausedRef = useRef(false);
 
   const sim = useMemo(
@@ -117,6 +120,7 @@ export function MatchScreen({
     setOutNumber(null);
     setInNumber(null);
     setToast(null);
+    setReplayHighlight(null);
     pausedRef.current = false;
     const timer = window.setTimeout(() => {
       setIntro(false);
@@ -304,6 +308,47 @@ export function MatchScreen({
     setOutNumber(null);
     setInNumber(null);
   };
+
+  const playHighlight = (highlight: MatchHighlight) => {
+    if (!sim.startReplay(highlight)) return;
+    setReplayProgress(0);
+    setReplayHighlight(highlight);
+  };
+
+  const closeReplay = () => {
+    sim.stopReplay();
+    setReplayHighlight(null);
+  };
+
+  /* The replay runs itself out; keep the lower third's progress in step. */
+  useEffect(() => {
+    if (!replayHighlight) return;
+    const timer = window.setInterval(() => {
+      if (!sim.replaying) {
+        setReplayHighlight(null);
+        return;
+      }
+      const clip = replayHighlight.replay;
+      if (!clip) return;
+      const frames = clip.frames;
+      const duration = Math.max(0.001, frames[frames.length - 1].time - frames[0].time);
+      setReplayProgress(Math.min(1, sim.replayTime / duration));
+    }, 90);
+    return () => window.clearInterval(timer);
+  }, [replayHighlight, sim]);
+
+  /* Escape leaves the replay; it must not also reach the match's pause key. */
+  useEffect(() => {
+    if (!replayHighlight) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      sim.stopReplay();
+      setReplayHighlight(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [replayHighlight, sim]);
 
   const makeSub = () => {
     if (outgoing === null || incoming === null) return;
@@ -716,13 +761,78 @@ export function MatchScreen({
             practice={practice}
             knockout={knockout}
             highlights={sim.highlights}
+            onReplay={playHighlight}
+            hidden={replayHighlight !== null}
             onContinue={() => onFinish(result)}
+          />
+        )}
+
+        {replayHighlight && (
+          <ReplayOverlay
+            home={home}
+            away={away}
+            highlight={replayHighlight}
+            progress={replayProgress}
+            onClose={closeReplay}
           />
         )}
 
         {!result && !intro && !paused && <TouchControls sim={sim} />}
         {!result && !intro && !paused && <MiniMap sim={sim} />}
         {!result && !intro && !paused && <SwitchHintMarker />}
+      </div>
+    </div>
+  );
+}
+
+function ReplayOverlay({
+  home,
+  away,
+  highlight,
+  progress,
+  onClose
+}: {
+  home: Team;
+  away: Team;
+  highlight: MatchHighlight;
+  progress: number;
+  onClose: () => void;
+}) {
+  const tag =
+    highlight.kind === 'goal' ? 'Goal' : highlight.kind === 'save' ? 'Save' : 'Woodwork';
+
+  return (
+    <div
+      className="replay-overlay"
+      role="dialog"
+      aria-label={`Replay: ${highlight.title}`}
+    >
+      <div className="replay-live">
+        <span className="replay-dot" aria-hidden="true" />
+        <span>Replay</span>
+        <span className="replay-clock">{highlight.minute}'</span>
+      </div>
+
+      <div className="replay-lower-third">
+        <span className={`replay-tag is-${highlight.kind}`}>{tag}</span>
+        <div className="replay-copy">
+          <strong>{highlight.title}</strong>
+          <span>{highlight.detail}</span>
+        </div>
+        <span className="replay-team">
+          {highlight.side === 'home' ? home.code : away.code}
+        </span>
+        <button
+          type="button"
+          className="replay-close"
+          aria-label="Close replay"
+          onClick={onClose}
+        >
+          ✕
+        </button>
+        <div className="replay-progress" aria-hidden="true">
+          <span style={{ width: `${Math.round(progress * 100)}%` }} />
+        </div>
       </div>
     </div>
   );

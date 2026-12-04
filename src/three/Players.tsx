@@ -878,6 +878,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
 
     const controlled = players[controlledId];
     if (controlled && ring.current) {
+      // No control ring in a replay: nobody is driving anyone.
+      ring.current.visible = !sim.replaying;
       ring.current.position.set(controlled.pos.x, 0.045, controlled.pos.z);
       ring.current.scale.setScalar(1 + Math.sin(state.clock.elapsedTime * 4) * 0.08);
     }

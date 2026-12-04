@@ -2773,14 +2773,46 @@ tr.is-third .td-pos {
 
 .highlight {
   display: grid;
-  grid-template-columns: 34px 74px 34px minmax(0, 1fr);
+  grid-template-columns: 34px 74px 34px minmax(0, 1fr) 16px;
   align-items: center;
   gap: 8px;
+  width: 100%;
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.06);
   background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  font: inherit;
   font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.highlight:disabled {
+  cursor: default;
+}
+
+.highlight:not(:disabled):hover,
+.highlight:not(:disabled):focus-visible {
+  border-color: rgba(255, 209, 102, 0.45);
+  background: rgba(255, 209, 102, 0.08);
+}
+
+.highlight-play {
+  justify-self: end;
+  font-size: 10px;
+  color: #ffd166;
+  opacity: 0.55;
+}
+
+.highlight:not(:disabled):hover .highlight-play {
+  opacity: 1;
+}
+
+.highlight-hint {
+  margin: 9px 0 0;
+  font-size: 10.5px;
+  color: var(--muted);
 }
 
 .highlight-minute {
@@ -2824,6 +2856,209 @@ tr.is-third .td-pos {
 
 .highlight-empty {
   margin-top: 16px;
+}
+
+.overlay.is-hidden {
+  display: none;
+}
+
+/* Replay: the goal camera with a broadcast lower third over the pitch */
+
+.replay-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  animation: fadeIn 0.18s ease both;
+}
+
+.replay-live {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(6, 12, 22, 0.82);
+  color: #f4f8ff;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.replay-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff5d5d;
+  animation: replayPulse 1.4s ease-out infinite;
+}
+
+@keyframes replayPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 93, 93, 0.65);
+  }
+  70% {
+    box-shadow: 0 0 0 9px rgba(255, 93, 93, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 93, 93, 0);
+  }
+}
+
+.replay-clock {
+  color: #ffd166;
+  letter-spacing: 0.08em;
+}
+
+.replay-lower-third {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(120deg, rgba(9, 15, 26, 0.96), rgba(17, 28, 46, 0.9));
+  box-shadow: 0 20px 50px -22px #000;
+  pointer-events: auto;
+  animation: replaySlide 0.28s ease both;
+}
+
+@keyframes replaySlide {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.replay-tag {
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgba(255, 209, 102, 0.16);
+  color: #ffd166;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.replay-tag.is-save {
+  background: rgba(102, 217, 255, 0.16);
+  color: #66d9ff;
+}
+
+.replay-tag.is-woodwork {
+  background: rgba(255, 159, 122, 0.16);
+  color: #ff9f7a;
+}
+
+.replay-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.replay-copy strong {
+  font-size: 15px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.replay-copy span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.replay-team {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #cfd8e4;
+}
+
+.replay-close {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f8ff;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.replay-close:hover,
+.replay-close:focus-visible {
+  border-color: #ffd166;
+  color: #ffd166;
+}
+
+.replay-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  border-radius: 0 0 14px 14px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.replay-progress span {
+  display: block;
+  height: 100%;
+  background: #ffd166;
+  transition: width 0.1s linear;
+}
+
+@media (max-width: 560px) {
+  .replay-live {
+    top: 10px;
+    left: 10px;
+    padding: 6px 10px;
+  }
+
+  .replay-lower-third {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 9px;
+    padding: 10px 11px 14px;
+  }
+
+  .replay-team {
+    display: none;
+  }
+
+  .replay-copy strong {
+    font-size: 13px;
+  }
+
+  .replay-copy span {
+    font-size: 10px;
+  }
+
+  .replay-close {
+    width: 30px;
+    height: 30px;
+  }
 }
 
 .report-modal {

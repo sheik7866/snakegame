@@ -19,7 +19,8 @@ interface CameraRigProps {
  * - sideline: a touchline camera that pans along the pitch and keeps the
  *   action centred, with the user's team always attacking left to right.
  * - close: a low chase camera a few metres behind the ball.
- * A goal cuts to a celebration arc behind the goal, then eases back.
+ * A goal cuts to a celebration arc behind the goal, then eases back. A replay
+ * of a highlight chases the recorded ball, then cuts to the same arc.
  */
 export function CameraRig({ sim, zoom, sideline = false, close = false }: CameraRigProps) {
   const { camera, size } = useThree();
@@ -37,8 +38,54 @@ export function CameraRig({ sim, zoom, sideline = false, close = false }: Camera
     const cameraNode = camera as THREE.PerspectiveCamera;
     let targetFov = 46;
     const inGoal = sim.phase === 'goal';
+    const replay = sim.replay;
 
-    if (inGoal) {
+    if (replay) {
+      celebrating.current = false;
+      /* The goal that was attacked is the one the recorded ball reached, so
+         the celebration arc always cuts to the right end. Until then, chase
+         the ball up the pitch like a broadcast replay. */
+      let deepest = replay.frames[0];
+      for (const frame of replay.frames) {
+        if (Math.abs(frame.ball.x) > Math.abs(deepest.ball.x)) deepest = frame;
+      }
+      const goalSign = deepest.ball.x >= 0 ? 1 : -1;
+      const cutAt = Math.max(0, replay.moment - 0.45);
+      if (sim.replayTime < cutAt) {
+        const focusX = THREE.MathUtils.clamp(
+          ball.x,
+          -FIELD.halfLength + 5,
+          FIELD.halfLength - 5
+        );
+        const focusZ = THREE.MathUtils.clamp(
+          ball.z,
+          -FIELD.halfWidth + 5,
+          FIELD.halfWidth - 5
+        );
+        desired.current.set(
+          focusX - goalSign * 17,
+          10.8,
+          THREE.MathUtils.clamp(focusZ - 5.5, -FIELD.halfWidth - 2, FIELD.halfWidth + 2)
+        );
+        lookAt.current.set(focusX + goalSign * 7, 1.1, focusZ * 0.9);
+        targetFov = 52;
+      } else {
+        const progress = Math.min(1, (sim.replayTime - cutAt) / 2.6);
+        const angle = -0.7 + progress * 1.15;
+        const reach = 13.5 - progress * 2;
+        desired.current.set(
+          goalSign * (FIELD.halfLength + Math.cos(angle) * reach),
+          6.2 + progress * 1.3,
+          THREE.MathUtils.clamp(
+            ball.z * 0.4 + Math.sin(angle) * reach,
+            -FIELD.halfWidth - 6,
+            FIELD.halfWidth + 6
+          )
+        );
+        lookAt.current.set(goalSign * (FIELD.halfLength - 2.6), 1.4, ball.z * 0.5);
+        targetFov = 47;
+      }
+    } else if (inGoal) {
       /* Cut behind the goal that was scored, then arc round towards the
          touchline. The shot stays in frame: the net, the scorer and the ball
          are all within a few metres of the goal line. */
@@ -129,8 +176,8 @@ export function CameraRig({ sim, zoom, sideline = false, close = false }: Camera
       lookAt.current.set(focusX + attack * 8, 1.1, focusZ * 0.85);
     }
 
-    if (first.current || (inGoal && !goalCut.current)) {
-      // The goal camera is a cut, not a glide; the first frame is a snap too.
+    if (first.current || sim.replaying || (inGoal && !goalCut.current)) {
+      // A replay and the goal camera are cuts, not glides; the first frame is a snap too.
       cameraNode.position.copy(desired.current);
       cameraNode.fov = targetFov;
       first.current = false;

@@ -1662,6 +1662,93 @@ check(
   'a goalkeeper save joins the highlight reel'
 );
 
+console.log('\nHighlight replays');
+const goalMoment = reel.highlights.filter((highlight) => highlight.kind === 'goal').pop();
+const goalReplay = goalMoment?.replay ?? null;
+check(goalReplay !== null, 'a goal carries a recorded replay');
+check(
+  goalReplay !== null &&
+    goalReplay.frames.length >= 10 &&
+    goalReplay.frames.every((frame) => frame.pose.length === reel.players.length * 7),
+  'the replay records every player, frame by frame'
+);
+check(
+  goalReplay !== null && goalReplay.moment > 0.3,
+  'the replay keeps a run-up before the moment'
+);
+
+reel.phase = 'fulltime';
+const openingFrame = goalReplay?.frames[0] ?? null;
+const canReplay = goalMoment !== undefined && reel.startReplay(goalMoment);
+check(canReplay, 'a recorded goal can be replayed');
+check(reel.replaying && reel.phase === 'goal', 'the replay takes over the pitch');
+check(
+  openingFrame !== null &&
+    Math.abs(reel.ball.pos.x - openingFrame.ball.x) < 0.001 &&
+    Math.abs(reel.ball.pos.z - openingFrame.ball.z) < 0.001 &&
+    Math.abs(reel.players[0].pos.x - openingFrame.pose[0]) < 0.001,
+  'the first replay frame lands on the recorded pose'
+);
+reel.update(1 / 60);
+check(reel.replayTime > 0, 'the replay runs on its own clock');
+let replaySteps = 0;
+while (reel.replaying && replaySteps < 1200) {
+  reel.update(1 / 60);
+  replaySteps += 1;
+}
+check(!reel.replaying && replaySteps > 30, 'the replay plays out and ends by itself');
+check(reel.phase === 'fulltime', 'the pitch returns to full time after the replay');
+check(
+  !reel.startReplay({ kind: 'save', minute: 1, side: 'away', title: 'No recording', detail: '' }),
+  'a moment with no recording cannot be replayed'
+);
+
+// A clip must not carry the interval: the recorder restarts at half-time, so
+// a save early in the second half replays only second-half action.
+const halfReel = new MatchSimulation({
+  home: getTeam('BRA'),
+  away: getTeam('ARG'),
+  userSide: 'home',
+  halfSeconds: 2
+});
+for (let frame = 0; frame < 420 && halfReel.phase !== 'halftime'; frame += 1) {
+  halfReel.update(1 / 60);
+}
+for (let frame = 0; frame < 600 && halfReel.phase !== 'playing'; frame += 1) {
+  halfReel.update(1 / 60);
+}
+const halfKeeper = halfReel.players.find((player) => player.isGK && player.side === 'away');
+for (let attempt = 0; attempt < 30 && halfReel.saves.away === 0; attempt += 1) {
+  halfReel.phase = 'playing';
+  for (const player of halfReel.players) {
+    if (player.isGK) continue;
+    player.pos = { x: player.side === 'home' ? -40 : 40, z: 30 };
+    player.vel = { x: 0, z: 0 };
+  }
+  halfReel.ball.owner = null;
+  halfReel.ball.pos = { x: FIELD.halfLength - 9, y: 0.5, z: 0 };
+  halfReel.ball.vel = { x: 24, y: 0.4, z: 0 };
+  for (let frame = 0; frame < 30 && halfReel.saves.away === 0; frame += 1) {
+    if (halfKeeper) {
+      halfKeeper.pos = { x: FIELD.halfLength - 1.6, z: 0 };
+      halfKeeper.vel = { x: 0, z: 0 };
+    }
+    halfReel.update(1 / 60);
+  }
+}
+const secondHalfSave = halfReel.highlights.find((highlight) => highlight.kind === 'save');
+const secondHalfFrames = secondHalfSave?.replay?.frames ?? [];
+check(
+  halfReel.half === 2 && secondHalfFrames.length > 2,
+  'a second-half save still records its replay'
+);
+check(
+  secondHalfFrames.every(
+    (frame, index) => index === 0 || frame.time - secondHalfFrames[index - 1].time < 0.3
+  ),
+  'a replay never carries the half-time interval'
+);
+
 console.log(`\n${passes} passed, ${failures} failed\n`);
 if (failures > 0) {
   process.exitCode = 1;
