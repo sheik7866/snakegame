@@ -6,6 +6,7 @@ import { lookFor } from '../data/playerLook';
 import type { MatchSimulation } from './sim/MatchSimulation';
 import { expressionFor } from './playerExpression';
 import { switchHintScreen } from './switchHint';
+import { shouldJump } from './aerial';
 
 const THIGH_LENGTH = 0.43;
 const CALF_LENGTH = 0.42;
@@ -178,6 +179,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
   const ring = useRef<THREE.Mesh>(null);
   const nextRing = useRef<THREE.Mesh>(null);
   const numberRefs = useRef<(THREE.Mesh | null)[]>([]);
+  /** Jump cycle per player: 0 grounded, 0..1 in the air. */
+  const jumps = useRef<number[]>([]);
 
   const geometries = useMemo(() => {
     const torso = new THREE.CapsuleGeometry(0.225, 0.16, 6, 16);
@@ -642,7 +645,24 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       const targetBank = Math.max(-0.22, Math.min(0.22, -turnRate * Math.min(speed, 8) * 0.012));
       banks.current[index] += (targetBank - banks.current[index]) * Math.min(1, delta * 8);
 
-      rig.root.position.set(player.pos.x, look.height + bob, player.pos.z);
+      // Go up for a ball dropping out of the sky: a header jump layered over
+      // whatever the legs are doing.
+      const jumpPhase = jumps.current[index] ?? 0;
+      let jumpLift = 0;
+      if (jumpPhase > 0) {
+        jumpLift = Math.sin(Math.PI * jumpPhase) * 0.5;
+        // Frozen with the match clock so a pause holds the player mid-air.
+        const next = jumpPhase + (sim.paused ? 0 : delta) / 0.62;
+        jumps.current[index] = next >= 1 ? 0 : next;
+      } else {
+        const aerial = shouldJump(
+          sim.ball.pos.y,
+          Math.hypot(sim.ball.pos.x - player.pos.x, sim.ball.pos.z - player.pos.z)
+        );
+        if (aerial) jumps.current[index] = 0.001;
+      }
+
+      rig.root.position.set(player.pos.x, look.height + bob + jumpLift, player.pos.z);
       rig.root.rotation.set(0, yaw, 0);
       rig.root.scale.setScalar(look.height);
       rig.upper.rotation.x = lean + breathe;
@@ -660,6 +680,55 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
       rig.shoulderRight.rotation.set(armRight, 0, 0.11, 'XYZ');
       rig.elbowLeft.rotation.x = elbowBend - Math.max(0, armLeft) * 0.28;
       rig.elbowRight.rotation.x = elbowBend - Math.max(0, armRight) * 0.28;
+
+      if (jumpLift > 0.02) {
+        // Arms up and elbows soft, the way a man climbs for a header.
+        rig.shoulderLeft.rotation.set(-1.55, 0, -0.3, 'XYZ');
+        rig.shoulderRight.rotation.set(-1.55, 0, 0.3, 'XYZ');
+        rig.elbowLeft.rotation.x = -0.35;
+        rig.elbowRight.rotation.x = -0.35;
+      }
+
+      /* Action poses ride on top of the run cycle: a struck ball swings the
+         kicking leg, a tackle goes to ground, a keeper spreads for a save. */
+      const now = sim.now;
+      const kickAge = now - player.kickAt;
+      if (kickAge >= 0 && kickAge < 0.34) {
+        const strike = Math.sin(Math.min(1, (kickAge / 0.34) * 1.2) * Math.PI);
+        rig.hipRight.rotation.x = -1.05 * strike;
+        rig.kneeRight.rotation.x = 0.2 + 0.55 * (1 - strike);
+        rig.ankleRight.rotation.x = -0.25 * strike;
+        rig.shoulderLeft.rotation.x = 0.42 * strike;
+        rig.shoulderRight.rotation.x = -0.32 * strike;
+        rig.upper.rotation.x = lean + 0.16 * strike;
+      }
+
+      // tackleAt is a 0.5 s cooldown ahead of the clock; read it back as an age.
+      const tackleAge = 0.5 - (player.tackleAt - now);
+      if (tackleAge >= 0 && tackleAge < 0.5) {
+        const slide = Math.sin(Math.min(1, (tackleAge / 0.5) * 1.4) * Math.PI);
+        rig.root.position.y = look.height * 0.62 + bob;
+        rig.hipRight.rotation.x = -0.95 * slide;
+        rig.kneeRight.rotation.x = 0.1;
+        rig.ankleRight.rotation.x = 0;
+        rig.hipLeft.rotation.x = 0.5 * slide;
+        rig.kneeLeft.rotation.x = 0.9 * slide;
+        rig.upper.rotation.x = lean - 0.35 * slide;
+        rig.shoulderLeft.rotation.x = 0.7 * slide;
+        rig.shoulderRight.rotation.x = -0.7 * slide;
+      }
+
+      const saveAge = now - player.saveAt;
+      if (player.isGK && saveAge >= 0 && saveAge < 0.9) {
+        const reach = Math.sin(Math.min(1, (saveAge / 0.9) * 1.3) * Math.PI);
+        const toBall = sim.ball.pos.z > player.pos.z ? 1 : -1;
+        rig.root.position.y = look.height * (1 - 0.22 * reach) + bob;
+        rig.upper.rotation.z = banks.current[index] - toBall * 0.75 * reach;
+        rig.shoulderLeft.rotation.set(-1.45 * reach, 0, -0.5 - 0.55 * reach, 'XYZ');
+        rig.shoulderRight.rotation.set(-1.45 * reach, 0, 0.5 + 0.55 * reach, 'XYZ');
+        rig.hipLeft.rotation.x = 0.3 * reach * toBall;
+        rig.hipRight.rotation.x = -0.3 * reach * toBall;
+      }
 
       rig.root.updateMatrixWorld(true);
 
@@ -809,6 +878,8 @@ export function Players({ sim, kits, controlledId, revision }: PlayersProps) {
 
     const controlled = players[controlledId];
     if (controlled && ring.current) {
+      // No control ring in a replay: nobody is driving anyone.
+      ring.current.visible = !sim.replaying;
       ring.current.position.set(controlled.pos.x, 0.045, controlled.pos.z);
       ring.current.scale.setScalar(1 + Math.sin(state.clock.elapsedTime * 4) * 0.08);
     }

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FIELD } from './sim/MatchSimulation';
+import { FIELD, type MatchSimulation } from './sim/MatchSimulation';
+import { NET_RIPPLE_DURATION, NET_RIPPLE_RADIUS, netRippleOffset } from './netRipple';
+import { CROWD_CLUSTERS, crowdMotion, flagWave } from './crowd';
 
 /* ───────────────────────────── helpers ───────────────────────────── */
 
@@ -292,7 +294,7 @@ function buildNetGeometry(goalX: number, direction: number): THREE.BufferGeometr
 }
 
 /** Both goals share one merged frame mesh and one merged net mesh. */
-function Goals() {
+function Goals({ sim }: { sim: MatchSimulation }) {
   const { frame, nets } = useMemo(() => {
     const parts: THREE.BufferGeometry[] = [];
     const netParts: THREE.BufferGeometry[] = [];
@@ -335,12 +337,67 @@ function Goals() {
     [frame, nets]
   );
 
+  // The net is a single line mesh; keep its rest shape so a goal can deform it
+  // and let it settle back exactly where it started.
+  const netRef = useRef<THREE.LineSegments>(null);
+  const rest = useMemo(() => {
+    const attribute = nets.getAttribute('position') as THREE.BufferAttribute;
+    return Float32Array.from(attribute.array as Float32Array);
+  }, [nets]);
+  const ripple = useRef({ start: -1, x: 0, y: 1.2, z: 0 });
+  const seen = useRef({ goals: 0, frame: -1 });
+
+  useFrame(() => {
+    const mesh = netRef.current;
+    if (!mesh) return;
+    // Driven by the match clock, so pausing (or a celebration camera) freezes
+    // the net exactly where the ball left it.
+    const now = sim.now;
+    const goals = sim.homeGoals + sim.awayGoals;
+
+    if (goals !== seen.current.goals) {
+      seen.current.goals = goals;
+      ripple.current = { start: now, x: sim.ball.pos.x, y: sim.ball.pos.y + 0.4, z: sim.ball.pos.z };
+    }
+    if (sim.frameHitAt !== seen.current.frame) {
+      seen.current.frame = sim.frameHitAt;
+      if (sim.frameHitPos) {
+        ripple.current = { start: now, ...sim.frameHitPos };
+      }
+    }
+
+    const attribute = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const array = attribute.array as Float32Array;
+    const age = ripple.current.start < 0 ? Infinity : now - ripple.current.start;
+
+    if (age > NET_RIPPLE_DURATION) {
+      if (ripple.current.start >= 0) {
+        array.set(rest);
+        attribute.needsUpdate = true;
+        ripple.current.start = -1;
+      }
+      return;
+    }
+
+    const amplitude = 0.45 * Math.exp(-age * 1.8);
+    const outward = Math.sign(ripple.current.x) || 1;
+    for (let index = 0; index < array.length; index += 3) {
+      const dx = rest[index] - ripple.current.x;
+      const dy = rest[index + 1] - ripple.current.y;
+      const dz = rest[index + 2] - ripple.current.z;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance > NET_RIPPLE_RADIUS) continue;
+      array[index] = rest[index] + outward * netRippleOffset(age, distance, amplitude);
+    }
+    attribute.needsUpdate = true;
+  });
+
   return (
     <group>
       <mesh geometry={frame}>
         <meshStandardMaterial color="#f7fbff" roughness={0.24} metalness={0.12} />
       </mesh>
-      <lineSegments geometry={nets} renderOrder={2}>
+      <lineSegments ref={netRef} geometry={nets} renderOrder={2}>
         <lineBasicMaterial color="#eef5ff" transparent opacity={0.38} toneMapped={false} depthWrite={false} />
       </lineSegments>
     </group>
@@ -362,6 +419,8 @@ interface Fan {
   y: number;
   z: number;
   yaw: number;
+  /** A slouch or a lean, so the rows are not a field of identical posts. */
+  lean: number;
   scale: number;
   shirt: THREE.Color;
   head: THREE.Color;
@@ -389,6 +448,7 @@ function buildFans(quality: 'high' | 'balanced'): Fan[] {
       y: baseY + (random() - 0.5) * 0.05,
       z: z + (random() - 0.5) * 0.18,
       yaw: yaw + (random() - 0.5) * 0.5,
+      lean: (random() - 0.5) * 0.26,
       scale: 0.9 + random() * 0.22,
       shirt: shirts[Math.floor(random() * shirts.length)],
       head: skins[Math.floor(random() * skins.length)]
@@ -432,20 +492,17 @@ function buildFans(quality: 'high' | 'balanced'): Fan[] {
   return fans;
 }
 
-function Crowd({ quality }: { quality: 'high' | 'balanced' }) {
-  const fans = useMemo(() => buildFans(quality), [quality]);
+interface CrowdParts {
+  body: THREE.CapsuleGeometry;
+  head: THREE.SphereGeometry;
+  bodyMaterial: THREE.MeshStandardMaterial;
+  headMaterial: THREE.MeshStandardMaterial;
+}
+
+/** One slice of the instanced crowd, so a stand can move as a unit. */
+function CrowdCluster({ fans, parts }: { fans: Fan[]; parts: CrowdParts }) {
   const bodyRef = useRef<THREE.InstancedMesh>(null);
   const headRef = useRef<THREE.InstancedMesh>(null);
-
-  const parts = useMemo(
-    () => ({
-      body: new THREE.CapsuleGeometry(0.19, 0.38, 1, 6),
-      head: new THREE.SphereGeometry(0.135, 6, 5),
-      bodyMaterial: new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }),
-      headMaterial: new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0 })
-    }),
-    []
-  );
 
   useEffect(() => {
     const dummy = new THREE.Object3D();
@@ -453,7 +510,7 @@ function Crowd({ quality }: { quality: 'high' | 'balanced' }) {
     const head = headRef.current;
     fans.forEach((fan, index) => {
       dummy.position.set(fan.x, fan.y + 0.42 * fan.scale, fan.z);
-      dummy.rotation.set(0, fan.yaw, 0);
+      dummy.rotation.set(fan.lean, fan.yaw, 0);
       dummy.scale.set(fan.scale, fan.scale, fan.scale);
       dummy.updateMatrix();
       if (body) {
@@ -462,6 +519,7 @@ function Crowd({ quality }: { quality: 'high' | 'balanced' }) {
       }
 
       dummy.position.set(fan.x, fan.y + 0.95 * fan.scale, fan.z);
+      dummy.rotation.set(fan.lean * 0.7, fan.yaw, 0);
       dummy.updateMatrix();
       if (head) {
         head.setMatrixAt(index, dummy.matrix);
@@ -476,20 +534,10 @@ function Crowd({ quality }: { quality: 'high' | 'balanced' }) {
     }
   }, [fans]);
 
-  useEffect(
-    () => () => {
-      parts.body.dispose();
-      parts.head.dispose();
-      parts.bodyMaterial.dispose();
-      parts.headMaterial.dispose();
-    },
-    [parts]
-  );
-
   const count = Math.max(1, fans.length);
 
   return (
-    <group>
+    <>
       <instancedMesh
         ref={bodyRef}
         args={[parts.body, parts.bodyMaterial, count]}
@@ -500,6 +548,189 @@ function Crowd({ quality }: { quality: 'high' | 'balanced' }) {
         args={[parts.head, parts.headMaterial, count]}
         frustumCulled={false}
       />
+    </>
+  );
+}
+
+function Crowd({ quality, sim }: { quality: 'high' | 'balanced'; sim: MatchSimulation }) {
+  const fans = useMemo(() => buildFans(quality), [quality]);
+  // Split the stand into clusters: each group bobs on its own phase, so the
+  // crowd ripples instead of moving as one block, at the cost of a handful of
+  // object transforms per frame rather than thousands of instance matrices.
+  const clusters = useMemo(() => {
+    const buckets: Fan[][] = Array.from({ length: CROWD_CLUSTERS }, () => []);
+    fans.forEach((fan, index) => buckets[index % CROWD_CLUSTERS].push(fan));
+    return buckets;
+  }, [fans]);
+
+  const parts = useMemo<CrowdParts>(
+    () => ({
+      body: new THREE.CapsuleGeometry(0.19, 0.38, 1, 6),
+      head: new THREE.SphereGeometry(0.135, 6, 5),
+      bodyMaterial: new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }),
+      headMaterial: new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0 })
+    }),
+    []
+  );
+
+  useEffect(
+    () => () => {
+      parts.body.dispose();
+      parts.head.dispose();
+      parts.bodyMaterial.dispose();
+      parts.headMaterial.dispose();
+    },
+    [parts]
+  );
+
+  const groups = useRef<(THREE.Group | null)[]>([]);
+  const seenGoals = useRef(0);
+  const cheerUntil = useRef(0);
+
+  useFrame(() => {
+    // Goals lift the whole ground for a few seconds; the same clock drives the
+    // flags, so a pause freezes the celebration mid-bounce.
+    if (sim.goals.length !== seenGoals.current) {
+      seenGoals.current = sim.goals.length;
+      cheerUntil.current = Math.max(cheerUntil.current, sim.now + 3.6);
+    }
+    const energy = sim.now < cheerUntil.current ? 1 : 0;
+    clusters.forEach((_, index) => {
+      const group = groups.current[index];
+      if (!group) return;
+      const motion = crowdMotion(sim.now, index * 1.13, energy);
+      group.position.y = motion.lift;
+      group.position.x = motion.sway;
+    });
+  });
+
+  return (
+    <group>
+      {clusters.map((bucket, index) => (
+        <group
+          key={index}
+          ref={(node) => {
+            groups.current[index] = node;
+          }}
+        >
+          <CrowdCluster fans={bucket} parts={parts} />
+        </group>
+      ))}
+    </group>
+  );
+}
+
+/* ───────────────────────────── flags ───────────────────────────── */
+
+const FLAG_COLOURS = ['#ffd166', '#e4574f', '#3f8fd8', '#42c98a', '#f3f6fc', '#e98a3c'];
+
+interface StandFlag {
+  x: number;
+  z: number;
+  yaw: number;
+  phase: number;
+  colour: string;
+}
+
+function buildStandFlags(quality: 'high' | 'balanced'): StandFlag[] {
+  const random = seeded(0x51a6f3);
+  const flags: StandFlag[] = [];
+  const push = (x: number, z: number, yaw: number) => {
+    flags.push({
+      x,
+      z,
+      yaw,
+      phase: random() * Math.PI * 2,
+      colour: FLAG_COLOURS[Math.floor(random() * FLAG_COLOURS.length)]
+    });
+  };
+
+  const perSide = quality === 'high' ? 9 : 5;
+  for (const sign of [-1, 1]) {
+    for (let index = 0; index < perSide; index += 1) {
+      push(-46 + ((index + 0.5) / perSide) * 92, sign * (TOUCHLINE_START - 1.1), sign > 0 ? Math.PI : 0);
+    }
+  }
+  const perEnd = quality === 'high' ? 3 : 2;
+  for (const sign of [-1, 1]) {
+    for (let index = 0; index < perEnd; index += 1) {
+      push(sign * (GOAL_END_START + 1.1), -22 + ((index + 0.5) / perEnd) * 44, sign > 0 ? -Math.PI / 2 : Math.PI / 2);
+    }
+  }
+  return flags;
+}
+
+/** Banners on poles at the front of the stands, waving on the match clock. */
+function StandFlags({ quality, sim }: { quality: 'high' | 'balanced'; sim: MatchSimulation }) {
+  const flags = useMemo(() => buildStandFlags(quality), [quality]);
+  const meshes = useRef<(THREE.Mesh | null)[]>([]);
+  // One cloth per flag: the wave is per-vertex, so they cannot share a buffer.
+  const geometries = useMemo(
+    () => flags.map(() => new THREE.PlaneGeometry(1.6, 0.95, 6, 3)),
+    [flags]
+  );
+  const pole = useMemo(() => new THREE.CylinderGeometry(0.022, 0.03, 3.1, 5), []);
+  const poleMaterial = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#cfd8e4', roughness: 0.55, metalness: 0.25 }),
+    []
+  );
+  const materials = useMemo(
+    () =>
+      FLAG_COLOURS.reduce<Record<string, THREE.MeshStandardMaterial>>((map, colour) => {
+        map[colour] = new THREE.MeshStandardMaterial({
+          color: colour,
+          side: THREE.DoubleSide,
+          roughness: 0.86,
+          metalness: 0
+        });
+        return map;
+      }, {}),
+    []
+  );
+
+  useEffect(
+    () => () => {
+      geometries.forEach((entry) => entry.dispose());
+      pole.dispose();
+      poleMaterial.dispose();
+      Object.values(materials).forEach((material) => material.dispose());
+    },
+    [geometries, pole, poleMaterial, materials]
+  );
+
+  useFrame(() => {
+    const time = sim.now;
+    flags.forEach((spec, index) => {
+      const mesh = meshes.current[index];
+      if (!mesh) return;
+      const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let vertex = 0; vertex < position.count; vertex += 1) {
+        const u = (position.getX(vertex) + 0.8) / 1.6;
+        position.setZ(vertex, flagWave(u, time, spec.phase));
+      }
+      position.needsUpdate = true;
+    });
+  });
+
+  return (
+    <group>
+      {flags.map((spec, index) => (
+        <group
+          key={`${spec.x}:${spec.z}`}
+          position={[spec.x, 3.4, spec.z]}
+          rotation={[0, spec.yaw, 0]}
+        >
+          <mesh geometry={pole} material={poleMaterial} position={[0, -1.55, 0]} />
+          <mesh
+            ref={(node) => {
+              meshes.current[index] = node;
+            }}
+            geometry={geometries[index]}
+            material={materials[spec.colour]}
+            position={[0.8, 0.45, 0]}
+          />
+        </group>
+      ))}
     </group>
   );
 }
@@ -578,7 +809,7 @@ function wallTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-function Stands({ quality }: { quality: 'high' | 'balanced' }) {
+function Stands({ quality, sim }: { quality: 'high' | 'balanced'; sim: MatchSimulation }) {
   const tiers = quality === 'high' ? 4 : 3;
 
   const textures = useMemo(() => {
@@ -708,7 +939,7 @@ function Stands({ quality }: { quality: 'high' | 'balanced' }) {
       {geometry.ads.map((part, index) => (
         <mesh key={BOARD_ADS[index].label} geometry={part} material={materials.ads[index]} />
       ))}
-      <Crowd quality={quality} />
+      <Crowd quality={quality} sim={sim} />
     </group>
   );
 }
@@ -877,12 +1108,61 @@ function Sky() {
   );
 }
 
-export function Stadium({ quality }: { quality: 'high' | 'balanced' }) {
+/* ───────────────────────────── corner flags ───────────────────────────── */
+
+const CORNERS: [number, number][] = [
+  [-FIELD.halfLength, -FIELD.halfWidth],
+  [-FIELD.halfLength, FIELD.halfWidth],
+  [FIELD.halfLength, -FIELD.halfWidth],
+  [FIELD.halfLength, FIELD.halfWidth]
+];
+
+/** Four flags that ripple in the floodlit air, so the pitch edges breathe. */
+function CornerFlags() {
+  const cloths = useRef<(THREE.Group | null)[]>([]);
+
+  useFrame(({ clock }) => {
+    const time = clock.elapsedTime;
+    cloths.current.forEach((cloth, index) => {
+      if (!cloth) return;
+      cloth.rotation.y = Math.sin(time * 2.1 + index * 1.7) * 0.24 + Math.sin(time * 5.6 + index) * 0.07;
+      cloth.rotation.z = Math.sin(time * 1.7 + index * 0.8) * 0.06;
+    });
+  });
+
+  return (
+    <group>
+      {CORNERS.map(([x, z], index) => (
+        <group key={`${x}:${z}`} position={[x, 0, z]}>
+          <mesh position={[0, 0.75, 0]}>
+            <cylinderGeometry args={[0.018, 0.024, 1.5, 6]} />
+            <meshStandardMaterial color="#e9eef7" roughness={0.6} />
+          </mesh>
+          <group
+            ref={(node) => {
+              cloths.current[index] = node;
+            }}
+            position={[0, 1.2, 0]}
+          >
+            <mesh position={[0.17, 0, 0]}>
+              <planeGeometry args={[0.44, 0.28]} />
+              <meshStandardMaterial color="#ffd166" side={THREE.DoubleSide} roughness={0.8} />
+            </mesh>
+          </group>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+export function Stadium({ quality, sim }: { quality: 'high' | 'balanced'; sim: MatchSimulation }) {
   return (
     <group>
       <Pitch />
-      <Goals />
-      <Stands quality={quality} />
+      <Goals sim={sim} />
+      <CornerFlags />
+      <StandFlags quality={quality} sim={sim} />
+      <Stands quality={quality} sim={sim} />
       <Floodlights />
       <Sky />
     </group>

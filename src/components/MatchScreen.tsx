@@ -13,6 +13,7 @@ import {
   FIELD,
   MAX_SUBSTITUTIONS,
   MatchSimulation,
+  type MatchHighlight,
   type SimCard,
   type SimSnapshot
 } from '../three/sim/MatchSimulation';
@@ -31,6 +32,8 @@ interface MatchScreenProps {
   zoom?: number;
   cameraAngle?: CameraAngle;
   quality?: Quality;
+  /** Touch stick and button scale, 0.85 compact to 1.25 large. */
+  controlScale?: number;
   onCameraAngle?: (angle: CameraAngle) => void;
   onFinish: (result: MatchResult) => void;
   onQuit: () => void;
@@ -49,9 +52,10 @@ export function MatchScreen({
   awaySuspended = 0,
   homeLineup,
   awayLineup,
-  zoom: initialZoom = 0.55,
+  zoom: initialZoom = 0.75,
   cameraAngle: initialCameraAngle = 'follow',
   quality = 'high',
+  controlScale = 1,
   onCameraAngle,
   onFinish,
   onQuit
@@ -66,6 +70,8 @@ export function MatchScreen({
   const [outNumber, setOutNumber] = useState<number | null>(null);
   const [inNumber, setInNumber] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [replayHighlight, setReplayHighlight] = useState<MatchHighlight | null>(null);
+  const [replayProgress, setReplayProgress] = useState(0);
   const pausedRef = useRef(false);
 
   const sim = useMemo(
@@ -114,6 +120,7 @@ export function MatchScreen({
     setOutNumber(null);
     setInNumber(null);
     setToast(null);
+    setReplayHighlight(null);
     pausedRef.current = false;
     const timer = window.setTimeout(() => {
       setIntro(false);
@@ -302,6 +309,47 @@ export function MatchScreen({
     setInNumber(null);
   };
 
+  const playHighlight = (highlight: MatchHighlight) => {
+    if (!sim.startReplay(highlight)) return;
+    setReplayProgress(0);
+    setReplayHighlight(highlight);
+  };
+
+  const closeReplay = () => {
+    sim.stopReplay();
+    setReplayHighlight(null);
+  };
+
+  /* The replay runs itself out; keep the lower third's progress in step. */
+  useEffect(() => {
+    if (!replayHighlight) return;
+    const timer = window.setInterval(() => {
+      if (!sim.replaying) {
+        setReplayHighlight(null);
+        return;
+      }
+      const clip = replayHighlight.replay;
+      if (!clip) return;
+      const frames = clip.frames;
+      const duration = Math.max(0.001, frames[frames.length - 1].time - frames[0].time);
+      setReplayProgress(Math.min(1, sim.replayTime / duration));
+    }, 90);
+    return () => window.clearInterval(timer);
+  }, [replayHighlight, sim]);
+
+  /* Escape leaves the replay; it must not also reach the match's pause key. */
+  useEffect(() => {
+    if (!replayHighlight) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      sim.stopReplay();
+      setReplayHighlight(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [replayHighlight, sim]);
+
   const makeSub = () => {
     if (outgoing === null || incoming === null) return;
     const record = sim.substitute(userSide, outgoing.number, incoming.number);
@@ -323,7 +371,10 @@ export function MatchScreen({
   );
 
   return (
-    <div className={`match-screen ${practice ? 'is-practice' : ''}`}>
+    <div
+      className={`match-screen ${practice ? 'is-practice' : ''}`}
+      style={{ ['--control-scale' as string]: controlScale } as React.CSSProperties}
+    >
       <div className="pitch-wrap pitch-wrap-3d" onWheel={onWheel}>
         <Scene
           sim={sim}
@@ -331,6 +382,7 @@ export function MatchScreen({
           quality={quality}
           revision={sim.squadVersion}
           sideline={cameraAngle === 'sideline'}
+          close={cameraAngle === 'close'}
         />
 
         <div className="match-topbar">
@@ -373,8 +425,51 @@ export function MatchScreen({
           </div>
         </div>
 
-        {snapshot.message && !intro && !result && (
+        {snapshot.message && !intro && !result && snapshot.phase !== 'halftime' && (
           <div className={`match-banner phase-${snapshot.phase}`}>{snapshot.message}</div>
+        )}
+
+        {!practice && !intro && !result && snapshot.phase === 'halftime' && (
+          <div className="overlay match-break-overlay">
+            <div className="overlay-card break-card">
+              <p className="kicker">Half time</p>
+              <div className="break-score">
+                <span>{home.code}</span>
+                <b>
+                  {homeScore} <i>–</i> {awayScore}
+                </b>
+                <span>{away.code}</span>
+              </div>
+              <p className="overlay-text">
+                {homeScore === awayScore
+                  ? `Level at the break · ${home.name} vs ${away.name}`
+                  : `${homeScore > awayScore ? home.name : away.name} lead at the break`}
+              </p>
+              <div className="pause-stats break-stats">
+                <span>
+                  <b>{snapshot.possession}%</b>
+                  <small>Possession</small>
+                </span>
+                <span>
+                  <b>
+                    {snapshot.shotsHome}–{snapshot.shotsAway}
+                  </b>
+                  <small>Shots</small>
+                </span>
+                <span>
+                  <b>
+                    {snapshot.homeYellows}–{snapshot.awayYellows}
+                  </b>
+                  <small>Cards</small>
+                </span>
+                <span>
+                  <b>{snapshot.minute}'</b>
+                  <small>Minute</small>
+                </span>
+              </div>
+              <p className="break-note">Second half kicks off in a moment.</p>
+            </div>
+          </div>
         )}
 
         {card && !intro && !result && (
@@ -517,6 +612,14 @@ export function MatchScreen({
                 >
                   Sideline
                 </button>
+                <button
+                  type="button"
+                  className={cameraAngle === 'close' ? 'is-active' : ''}
+                  aria-pressed={cameraAngle === 'close'}
+                  onClick={() => chooseCameraAngle('close')}
+                >
+                  Close
+                </button>
               </div>
 
               <div className="overlay-actions">
@@ -657,13 +760,79 @@ export function MatchScreen({
             result={result}
             practice={practice}
             knockout={knockout}
+            highlights={sim.highlights}
+            onReplay={playHighlight}
+            hidden={replayHighlight !== null}
             onContinue={() => onFinish(result)}
+          />
+        )}
+
+        {replayHighlight && (
+          <ReplayOverlay
+            home={home}
+            away={away}
+            highlight={replayHighlight}
+            progress={replayProgress}
+            onClose={closeReplay}
           />
         )}
 
         {!result && !intro && !paused && <TouchControls sim={sim} />}
         {!result && !intro && !paused && <MiniMap sim={sim} />}
         {!result && !intro && !paused && <SwitchHintMarker />}
+      </div>
+    </div>
+  );
+}
+
+function ReplayOverlay({
+  home,
+  away,
+  highlight,
+  progress,
+  onClose
+}: {
+  home: Team;
+  away: Team;
+  highlight: MatchHighlight;
+  progress: number;
+  onClose: () => void;
+}) {
+  const tag =
+    highlight.kind === 'goal' ? 'Goal' : highlight.kind === 'save' ? 'Save' : 'Woodwork';
+
+  return (
+    <div
+      className="replay-overlay"
+      role="dialog"
+      aria-label={`Replay: ${highlight.title}`}
+    >
+      <div className="replay-live">
+        <span className="replay-dot" aria-hidden="true" />
+        <span>Replay</span>
+        <span className="replay-clock">{highlight.minute}'</span>
+      </div>
+
+      <div className="replay-lower-third">
+        <span className={`replay-tag is-${highlight.kind}`}>{tag}</span>
+        <div className="replay-copy">
+          <strong>{highlight.title}</strong>
+          <span>{highlight.detail}</span>
+        </div>
+        <span className="replay-team">
+          {highlight.side === 'home' ? home.code : away.code}
+        </span>
+        <button
+          type="button"
+          className="replay-close"
+          aria-label="Close replay"
+          onClick={onClose}
+        >
+          ✕
+        </button>
+        <div className="replay-progress" aria-hidden="true">
+          <span style={{ width: `${Math.round(progress * 100)}%` }} />
+        </div>
       </div>
     </div>
   );
@@ -822,17 +991,27 @@ function MiniMap({ sim }: { sim: MatchSimulation }) {
           .filter((player) => !player.sentOff && !player.suspended)
           .map((player) => {
             const point = spot(player.pos.z, player.pos.x);
+            const selected = player.id === sim.controlledId;
             return (
-              <circle
-                key={player.id}
-                cx={point.cx}
-                cy={point.cy}
-                r={player.isGK ? 2.6 : 2}
-                className={player.side === user ? 'mini-user' : 'mini-opp'}
-              />
+              <g key={player.id}>
+                {selected && (
+                  <circle
+                    cx={point.cx}
+                    cy={point.cy}
+                    r="4.4"
+                    className="mini-selected"
+                  />
+                )}
+                <circle
+                  cx={point.cx}
+                  cy={point.cy}
+                  r={selected ? 2.8 : player.isGK ? 2.6 : 2}
+                  className={player.side === user ? 'mini-user' : 'mini-opp'}
+                />
+              </g>
             );
           })}
-        <circle cx={ball.cx} cy={ball.cy} r="2.4" className="mini-ball" />
+        <circle cx={ball.cx} cy={ball.cy} r="2.9" className="mini-ball" />
       </svg>
       <span className={`attack-tag ${attacking ? 'is-attacking' : 'is-defending'}`}>
         {attacking ? 'ATTACKING' : 'DEFENDING'}

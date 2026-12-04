@@ -8,27 +8,45 @@ const TEAMS_KEY = 'wc26.teams.v1';
 const CAREER_KEY = 'wc26.career.v1';
 const LINEUPS_KEY = 'wc26.lineups.v1';
 
-export type CameraAngle = 'follow' | 'sideline';
+export type CameraAngle = 'follow' | 'sideline' | 'close';
+
+const CAMERA_ANGLES: CameraAngle[] = ['follow', 'sideline', 'close'];
+const isCameraAngle = (value: unknown): value is CameraAngle =>
+  CAMERA_ANGLES.includes(value as CameraAngle);
 
 export interface Settings {
   sound: boolean;
   halfSeconds: number;
   /** 0 = wide broadcast camera, 1 = tight. */
   cameraZoom: number;
+  /** True once the player moves the zoom slider, so a changed default still reaches them. */
+  cameraZoomChosen: boolean;
   /** Broadcast camera the match opens with. */
   cameraAngle: CameraAngle;
   /** True once the player picks an angle, so a changed default still reaches them. */
   cameraAngleChosen: boolean;
   quality: Quality;
+  /** Touch control scale: 0.85 compact, 1 standard, 1.25 large. */
+  controlScale: number;
 }
 
 const DEFAULT_SETTINGS: Settings = {
   sound: true,
   halfSeconds: 120,
-  cameraZoom: 0.55,
+  cameraZoom: 0.75,
+  cameraZoomChosen: false,
   cameraAngle: 'sideline',
   cameraAngleChosen: false,
-  quality: 'high'
+  quality: 'high',
+  controlScale: 1
+};
+
+const CONTROL_SCALE_MIN = 0.85;
+const CONTROL_SCALE_MAX = 1.25;
+
+export const clampControlScale = (value: unknown): number => {
+  const scale = typeof value === 'number' && Number.isFinite(value) ? value : 1;
+  return Math.min(CONTROL_SCALE_MAX, Math.max(CONTROL_SCALE_MIN, scale));
 };
 
 export class SaveManager {
@@ -130,11 +148,17 @@ export class SaveManager {
     return {
       ...DEFAULT_SETTINGS,
       ...stored,
-      // Until the player picks an angle, follow the current default instead of
-      // the value an older build auto-saved on load.
-      cameraAngle: stored.cameraAngleChosen
-        ? stored.cameraAngle ?? DEFAULT_SETTINGS.cameraAngle
-        : DEFAULT_SETTINGS.cameraAngle
+      // Until the player picks a zoom or an angle, follow the current default
+      // instead of the value an older build auto-saved on load.
+      cameraZoom: stored.cameraZoomChosen
+        ? stored.cameraZoom ?? DEFAULT_SETTINGS.cameraZoom
+        : DEFAULT_SETTINGS.cameraZoom,
+      cameraAngle:
+        stored.cameraAngleChosen && isCameraAngle(stored.cameraAngle)
+          ? stored.cameraAngle
+          : DEFAULT_SETTINGS.cameraAngle,
+      // An old save may predate the control-size setting, or hold junk.
+      controlScale: clampControlScale(stored.controlScale)
     };
   }
 

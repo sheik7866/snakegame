@@ -12,6 +12,9 @@ import { TEAMS, TEAMS_BY_GROUP, getTeam } from '../src/data/teams';
 import { lookFor } from '../src/data/playerLook';
 import { ratingsFor } from '../src/data/playerRatings';
 import { expressionFor, type ExpressionContext } from '../src/three/playerExpression';
+import { shouldJump } from '../src/three/aerial';
+import { NET_RIPPLE_DURATION, netRippleOffset } from '../src/three/netRipple';
+import { crowdMotion, flagWave } from '../src/three/crowd';
 import { SaveManager } from '../src/save/SaveManager';
 import {
   FIELD,
@@ -269,7 +272,9 @@ check(
   'the HUD names the controlled player'
 );
 
-for (let frame = 0; frame < 3600; frame += 1) {
+// The half-time card spends a few seconds of the match budget, so the loop
+// runs longer than two halves plus restarts.
+for (let frame = 0; frame < 4800; frame += 1) {
   match.input.forward = 1;
   match.input.right = frame % 200 < 100 ? 1 : 0;
   if (frame % 25 === 0) match.press('shoot');
@@ -394,6 +399,75 @@ if (rival) {
   );
 } else {
   check(false, 'there is a teammate to compare control against');
+}
+
+// Struck balls stamp the kicker, which is what drives the strike animation.
+const strike = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600,
+  practice: true
+});
+strike.phase = 'playing';
+for (let frame = 0; frame < 30; frame += 1) strike.update(1 / 60);
+const strikeTaker = strike.players[strike.controlledId];
+strike.ball.owner = strikeTaker.id;
+strike.ball.pos = { x: strikeTaker.pos.x, y: 0.2, z: strikeTaker.pos.z };
+strike.press('pass');
+check(strikeTaker.kickAt > 0, 'a struck pass stamps the kicker for the animation');
+check(strike.now >= strikeTaker.kickAt, 'the match clock can be read for action ages');
+
+// A man taken with the change button is the player's choice, not a suggestion:
+// the automatic pick used to hand control back within half a second.
+const manualSwitch = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+for (let frame = 0; frame < 130; frame += 1) manualSwitch.update(1 / 60);
+manualSwitch.phase = 'playing';
+manualSwitch.message = '';
+const looseMates = manualSwitch.players.filter(
+  (player) => player.side === 'home' && !player.isGK
+);
+const switchOnBall = looseMates[0];
+const switchRunner = looseMates[1];
+looseMates.forEach((player) => {
+  player.pos = { x: 30 + player.id, z: 20 };
+  player.vel = { x: 0, z: 0 };
+});
+switchOnBall.pos = { x: 0.6, z: 2.4 };
+switchRunner.pos = { x: 0, z: 14 };
+manualSwitch.ball.owner = null;
+manualSwitch.ball.pos = { x: 0, y: 12, z: 0 };
+manualSwitch.ball.vel = { x: 0, y: 0, z: 0 };
+manualSwitch.update(1 / 60);
+manualSwitch.press('switch');
+const picked = manualSwitch.controlledId;
+for (let frame = 0; frame < 60; frame += 1) manualSwitch.update(1 / 60);
+check(
+  picked === switchRunner.id && manualSwitch.controlledId === picked,
+  'a man picked with the change button keeps control'
+);
+const switchTaker = manualSwitch.players.find(
+  (player) => player.side === 'away' && !player.isGK
+);
+if (switchTaker) {
+  // The pick is not permanent: once the ball changes hands it is a normal
+  // pick again, and this one is now nowhere near the play.
+  switchTaker.pos = { x: 4, z: 4 };
+  switchTaker.vel = { x: 0, z: 0 };
+  manualSwitch.ball.owner = switchTaker.id;
+  switchRunner.pos = { x: 40, z: 30 };
+  for (let frame = 0; frame < 30; frame += 1) manualSwitch.update(1 / 60);
+  check(
+    manualSwitch.controlledId === switchOnBall.id,
+    'control goes back to the automatic pick once the ball changes hands'
+  );
+} else {
+  check(false, 'there is an opponent to take the ball');
 }
 
 const keeperBall = new MatchSimulation({
@@ -1131,7 +1205,8 @@ const reportFullTime = new MatchSimulation({
 });
 const reportBooked = reportFullTime.players.find((p) => p.side === 'away' && p.role === 'MID')!;
 reportFullTime.issueCard(reportBooked, 'yellow', 'Late challenge');
-for (let frame = 0; frame < 420; frame += 1) reportFullTime.update(1 / 60);
+// The half-time card adds a few seconds to the match before the second half.
+for (let frame = 0; frame < 640; frame += 1) reportFullTime.update(1 / 60);
 check(reportBox.result !== null, 'full time hands the report a result');
 check(
   reportBox.result?.cards?.length === 1 &&
@@ -1282,6 +1357,7 @@ check(SaveManager.getCareer() === null, 'clearing the save removes the career');
 
 const settings = SaveManager.getSettings();
 check(settings.cameraAngle === 'sideline', 'sideline is the default camera angle');
+check(settings.cameraZoom === 0.75, 'the match opens with the tighter camera');
 // Older builds auto-saved the old follow default; that must not pin players there.
 localWindow.localStorage.setItem(
   'wc26.settings.v1',
@@ -1297,11 +1373,16 @@ check(
   SaveManager.getSettings().cameraAngle === 'sideline',
   'an angle nobody picked follows the new default'
 );
+check(
+  SaveManager.getSettings().cameraZoom === 0.75,
+  'a zoom nobody picked follows the new default'
+);
 SaveManager.saveSettings({
   ...settings,
   sound: false,
   halfSeconds: 60,
   cameraZoom: 0.3,
+  cameraZoomChosen: true,
   cameraAngle: 'follow',
   cameraAngleChosen: true
 });
@@ -1311,6 +1392,7 @@ SaveManager.saveSettings({
   sound: false,
   halfSeconds: 60,
   cameraZoom: 0.3,
+  cameraZoomChosen: true,
   cameraAngle: 'sideline',
   cameraAngleChosen: true
 });
@@ -1319,6 +1401,353 @@ check(reloaded.sound === false && reloaded.halfSeconds === 60, 'settings persist
 check(reloaded.cameraZoom === 0.3, 'camera zoom preference persists');
 check(reloaded.cameraAngle === 'sideline', 'camera angle preference persists');
 check(reloaded.quality === 'high', 'graphics quality falls back to a valid default');
+
+// Touch control size: round-trips when chosen, and clamps junk in old saves.
+SaveManager.saveSettings({ ...reloaded, controlScale: 1.15 });
+check(SaveManager.getSettings().controlScale === 1.15, 'touch control size persists');
+
+window.localStorage.setItem(
+  'wc26.settings.v1',
+  JSON.stringify({ ...reloaded, controlScale: 9 })
+);
+check(SaveManager.getSettings().controlScale === 1.25, 'an oversized control scale clamps to the maximum');
+window.localStorage.setItem(
+  'wc26.settings.v1',
+  JSON.stringify({ ...reloaded, controlScale: 0.1 })
+);
+check(SaveManager.getSettings().controlScale === 0.85, 'a tiny control scale clamps to the minimum');
+SaveManager.saveSettings({ ...reloaded, controlScale: 1 });
+
+// The third camera preset persists like the other two, and junk falls back.
+SaveManager.saveSettings({ ...reloaded, cameraAngle: 'close', cameraAngleChosen: true });
+check(SaveManager.getSettings().cameraAngle === 'close', 'the close camera preset persists');
+window.localStorage.setItem(
+  'wc26.settings.v1',
+  JSON.stringify({ ...reloaded, cameraAngle: 'spaceship', cameraAngleChosen: true })
+);
+check(
+  SaveManager.getSettings().cameraAngle === 'sideline',
+  'an unknown camera angle falls back to the default'
+);
+SaveManager.saveSettings({ ...reloaded, cameraAngle: 'sideline', cameraAngleChosen: true });
+
+// Ball curve: a struck ball with spin must bend off a straight line ...
+const curl = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+curl.phase = 'playing';
+for (const player of curl.players) {
+  player.pos = { x: -40, z: -30 };
+  player.vel = { x: 0, z: 0 };
+}
+curl.ball.owner = null;
+curl.ball.pos = { x: 0, y: 2.2, z: 0 };
+curl.ball.vel = { x: 12, y: 3, z: 0 };
+curl.ball.spin = 4;
+for (let frame = 0; frame < 24; frame += 1) curl.update(1 / 60);
+check(curl.ball.pos.z > 0.18, 'a spinning strike bends off a straight line');
+
+// ... and a curling shot still resolves inside the goal rather than sailing
+// away from the physics.
+const curlingShot = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+curlingShot.phase = 'playing';
+for (const player of curlingShot.players) {
+  player.pos = { x: player.side === 'away' ? 10 : -30, z: -30 };
+  player.vel = { x: 0, z: 0 };
+}
+curlingShot.ball.owner = null;
+curlingShot.ball.pos = { x: 35, y: 0.6, z: 0 };
+curlingShot.ball.vel = { x: 25, y: 3.2, z: 1.2 };
+curlingShot.ball.spin = 2.5;
+for (let frame = 0; frame < 90 && curlingShot.phase !== 'goal'; frame += 1) {
+  curlingShot.update(1 / 60);
+}
+check(curlingShot.phase === 'goal', 'a curling shot still finds the goal');
+
+// Shots off the frame register for the net animation and rebound.
+const woodwork = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+woodwork.phase = 'playing';
+for (const player of woodwork.players) {
+  player.pos = { x: -30, z: -30 };
+  player.vel = { x: 0, z: 0 };
+}
+woodwork.ball.owner = null;
+woodwork.ball.pos = { x: 51.4, y: 1, z: FIELD.goalHalfWidth + 0.12 };
+woodwork.ball.vel = { x: 16, y: 0, z: 0 };
+for (let frame = 0; frame < 8; frame += 1) woodwork.update(1 / 60);
+check(woodwork.frameHitAt >= 0 && woodwork.frameHitPos !== null, 'a shot off the post is recorded');
+check(woodwork.ball.vel.x < 0, 'the frame rebounds the ball');
+check(
+  woodwork.highlights.some((highlight) => highlight.kind === 'woodwork'),
+  'a shot off the frame joins the highlight reel'
+);
+
+// Header jump trigger: high ball, within reach.
+check(
+  shouldJump(2.2, 0.8) && !shouldJump(1.2, 0.8) && !shouldJump(2.2, 3),
+  'a header jump needs a high ball within reach'
+);
+
+// The net ripple moves near the impact, travels, and is gone afterwards.
+check(
+  netRippleOffset(0.2, 0.5, 0.4) !== 0 && netRippleOffset(0.2, 8, 0.4) === 0,
+  'the net only ripples around the impact'
+);
+check(
+  netRippleOffset(0.15, 0.5, 0.4) !== netRippleOffset(0.55, 0.5, 0.4),
+  'the ripple travels as it settles'
+);
+check(
+  netRippleOffset(NET_RIPPLE_DURATION + 0.1, 0.5, 0.4) === 0,
+  'the net is back at rest once the ripple ends'
+);
+
+console.log('\nCrowd life');
+const maxLift = (energy: number) => {
+  let peak = 0;
+  for (let time = 0; time < 6; time += 0.05) {
+    peak = Math.max(peak, Math.abs(crowdMotion(time, 0.3, energy).lift));
+  }
+  return peak;
+};
+check(
+  crowdMotion(1.2, 0.4, 0).lift !== crowdMotion(1.7, 0.4, 0).lift,
+  'the stand bobs as the match clock runs'
+);
+check(
+  crowdMotion(2.5, 0.4, 0).lift === crowdMotion(2.5, 0.4, 0).lift,
+  'a frozen clock holds the crowd still'
+);
+check(
+  Math.abs(crowdMotion(0.9, 0.2, 0).lift) <= 0.051 &&
+    Math.abs(crowdMotion(0.9, 0.2, 0).sway) <= 0.031,
+  'ambient sway stays a small lean'
+);
+check(maxLift(1) > maxLift(0) * 2, 'a goal makes the stand bounce harder');
+check(flagWave(0, 3, 0.2) === 0, 'a flag stays pinned to its pole');
+check(
+  flagWave(0.8, 3, 0.2) !== flagWave(0.8, 3.4, 0.2),
+  'flags wave as the match clock runs'
+);
+check(Math.abs(flagWave(1, 3, 0.2)) <= 0.22, 'the flag wave stays inside the cloth');
+
+console.log('\nBreak presentation');
+const breakGame = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 2
+});
+let atBreak = false;
+for (let frame = 0; frame < 500 && !atBreak; frame += 1) {
+  breakGame.update(1 / 60);
+  atBreak = breakGame.phase === 'halftime';
+}
+const breakSnapshot = breakGame.snapshot();
+check(atBreak && breakGame.half === 2, 'the first half ends in a half-time break');
+check(
+  breakSnapshot.phase === 'halftime' && breakSnapshot.clock === '45:00',
+  'the half-time card reads 45:00 with the break phase'
+);
+const frozenPlayers = breakGame.players.map((player) => ({ x: player.pos.x, z: player.pos.z }));
+const frozenBall = { ...breakGame.ball.pos };
+for (let frame = 0; frame < 120; frame += 1) breakGame.update(1 / 60);
+check(breakGame.phase === 'halftime', 'play stays stopped through the half-time card');
+check(
+  breakGame.players.every(
+    (player, index) =>
+      player.pos.x === frozenPlayers[index].x && player.pos.z === frozenPlayers[index].z
+  ) && breakGame.ball.pos.x === frozenBall.x,
+  'nobody moves while the break is up'
+);
+for (let frame = 0; frame < 300; frame += 1) breakGame.update(1 / 60);
+check(
+  breakGame.phase !== 'halftime' && breakGame.half === 2,
+  'the second half kicks off after the break'
+);
+
+console.log('\nHighlights');
+const reel = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+check(reel.highlights.length === 0, 'a fresh match starts with an empty highlight reel');
+for (let frame = 0; frame < 100; frame += 1) reel.update(1 / 60);
+const parkAndScore = () => {
+  reel.phase = 'playing';
+  for (const player of reel.players) {
+    player.pos = { x: player.side === 'home' ? -30 : 30, z: 32 };
+    player.vel = { x: 0, z: 0 };
+  }
+  reel.ball.owner = null;
+  reel.ball.pos = { x: FIELD.halfLength - 2, y: 0.3, z: 0 };
+  reel.ball.vel = { x: 24, y: 0, z: 0 };
+  for (let frame = 0; frame < 30 && reel.phase !== 'goal'; frame += 1) reel.update(1 / 60);
+};
+parkAndScore();
+check(
+  reel.homeGoals === 1 && reel.highlights.filter((highlight) => highlight.kind === 'goal').length === 1,
+  'the first goal joins the highlight reel'
+);
+for (let frame = 0; frame < 260; frame += 1) reel.update(1 / 60);
+parkAndScore();
+check(
+  reel.homeGoals === 2 &&
+    reel.highlights.filter((highlight) => highlight.kind === 'goal').length === 2,
+  'two goals in one match both make the reel'
+);
+check(
+  reel.highlights.every((highlight) => Number.isFinite(highlight.minute) && highlight.minute >= 0),
+  'every highlight carries its match minute'
+);
+check(
+  reel.highlights[reel.highlights.length - 1].detail.includes('2'),
+  'the reel keeps the score each moment left'
+);
+const nextMatch = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+check(nextMatch.highlights.length === 0, 'the next match starts with a clean reel');
+
+// A keeper save is a highlight too: shoot until one is held.
+const saveReel = new MatchSimulation({
+  home: getTeam('BRA'),
+  away: getTeam('ARG'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+const saveKeeper = saveReel.players.find((player) => player.isGK && player.side === 'away');
+let keptOut = false;
+for (let attempt = 0; attempt < 40 && !keptOut; attempt += 1) {
+  saveReel.phase = 'playing';
+  for (const player of saveReel.players) {
+    if (player.isGK) continue;
+    player.pos = { x: player.side === 'home' ? -40 : 40, z: 30 };
+    player.vel = { x: 0, z: 0 };
+  }
+  saveReel.ball.owner = null;
+  saveReel.ball.pos = { x: FIELD.halfLength - 9, y: 0.5, z: 0 };
+  saveReel.ball.vel = { x: 24, y: 0.4, z: 0 };
+  for (let frame = 0; frame < 30; frame += 1) {
+    // Keep the keeper in the shot's path: the engine's own save test does the rest.
+    if (saveKeeper) {
+      saveKeeper.pos = { x: FIELD.halfLength - 1.6, z: 0 };
+      saveKeeper.vel = { x: 0, z: 0 };
+    }
+    saveReel.update(1 / 60);
+    if (saveReel.saves.away > 0) break;
+  }
+  keptOut = saveReel.saves.away > 0;
+}
+check(
+  keptOut && saveReel.highlights.some((highlight) => highlight.kind === 'save'),
+  'a goalkeeper save joins the highlight reel'
+);
+
+console.log('\nHighlight replays');
+const goalMoment = reel.highlights.filter((highlight) => highlight.kind === 'goal').pop();
+const goalReplay = goalMoment?.replay ?? null;
+check(goalReplay !== null, 'a goal carries a recorded replay');
+check(
+  goalReplay !== null &&
+    goalReplay.frames.length >= 10 &&
+    goalReplay.frames.every((frame) => frame.pose.length === reel.players.length * 7),
+  'the replay records every player, frame by frame'
+);
+check(
+  goalReplay !== null && goalReplay.moment > 0.3,
+  'the replay keeps a run-up before the moment'
+);
+
+reel.phase = 'fulltime';
+const openingFrame = goalReplay?.frames[0] ?? null;
+const canReplay = goalMoment !== undefined && reel.startReplay(goalMoment);
+check(canReplay, 'a recorded goal can be replayed');
+check(reel.replaying && reel.phase === 'goal', 'the replay takes over the pitch');
+check(
+  openingFrame !== null &&
+    Math.abs(reel.ball.pos.x - openingFrame.ball.x) < 0.001 &&
+    Math.abs(reel.ball.pos.z - openingFrame.ball.z) < 0.001 &&
+    Math.abs(reel.players[0].pos.x - openingFrame.pose[0]) < 0.001,
+  'the first replay frame lands on the recorded pose'
+);
+reel.update(1 / 60);
+check(reel.replayTime > 0, 'the replay runs on its own clock');
+let replaySteps = 0;
+while (reel.replaying && replaySteps < 1200) {
+  reel.update(1 / 60);
+  replaySteps += 1;
+}
+check(!reel.replaying && replaySteps > 30, 'the replay plays out and ends by itself');
+check(reel.phase === 'fulltime', 'the pitch returns to full time after the replay');
+check(
+  !reel.startReplay({ kind: 'save', minute: 1, side: 'away', title: 'No recording', detail: '' }),
+  'a moment with no recording cannot be replayed'
+);
+
+// A clip must not carry the interval: the recorder restarts at half-time, so
+// a save early in the second half replays only second-half action.
+const halfReel = new MatchSimulation({
+  home: getTeam('BRA'),
+  away: getTeam('ARG'),
+  userSide: 'home',
+  halfSeconds: 2
+});
+for (let frame = 0; frame < 420 && halfReel.phase !== 'halftime'; frame += 1) {
+  halfReel.update(1 / 60);
+}
+for (let frame = 0; frame < 600 && halfReel.phase !== 'playing'; frame += 1) {
+  halfReel.update(1 / 60);
+}
+const halfKeeper = halfReel.players.find((player) => player.isGK && player.side === 'away');
+for (let attempt = 0; attempt < 30 && halfReel.saves.away === 0; attempt += 1) {
+  halfReel.phase = 'playing';
+  for (const player of halfReel.players) {
+    if (player.isGK) continue;
+    player.pos = { x: player.side === 'home' ? -40 : 40, z: 30 };
+    player.vel = { x: 0, z: 0 };
+  }
+  halfReel.ball.owner = null;
+  halfReel.ball.pos = { x: FIELD.halfLength - 9, y: 0.5, z: 0 };
+  halfReel.ball.vel = { x: 24, y: 0.4, z: 0 };
+  for (let frame = 0; frame < 30 && halfReel.saves.away === 0; frame += 1) {
+    if (halfKeeper) {
+      halfKeeper.pos = { x: FIELD.halfLength - 1.6, z: 0 };
+      halfKeeper.vel = { x: 0, z: 0 };
+    }
+    halfReel.update(1 / 60);
+  }
+}
+const secondHalfSave = halfReel.highlights.find((highlight) => highlight.kind === 'save');
+const secondHalfFrames = secondHalfSave?.replay?.frames ?? [];
+check(
+  halfReel.half === 2 && secondHalfFrames.length > 2,
+  'a second-half save still records its replay'
+);
+check(
+  secondHalfFrames.every(
+    (frame, index) => index === 0 || frame.time - secondHalfFrames[index - 1].time < 0.3
+  ),
+  'a replay never carries the half-time interval'
+);
 
 console.log(`\n${passes} passed, ${failures} failed\n`);
 if (failures > 0) {

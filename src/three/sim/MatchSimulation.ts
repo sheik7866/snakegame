@@ -29,6 +29,62 @@ export interface Substitution {
   inName: string;
 }
 
+export type HighlightKind = 'goal' | 'save' | 'woodwork';
+
+/**
+ * One recorded pose from the match, so a highlight can be played back over the
+ * pitch instead of restaged. Instance data only: nothing here is persisted.
+ */
+export interface ReplayFrame {
+  /** Match clock in seconds when the frame was taken. */
+  time: number;
+  ball: { x: number; y: number; z: number; vx: number; vy: number; vz: number };
+  /** x, z, facing, velocity x, velocity z, kickAt, saveAt per player. */
+  pose: Float32Array;
+}
+
+/** The recorded run-up to a highlight, plus a little of what followed it. */
+export interface ReplayClip {
+  frames: ReplayFrame[];
+  /** Seconds from the first frame to the recorded moment. */
+  moment: number;
+}
+
+/** A moment worth replaying, collected from the match as it is played. */
+export interface MatchHighlight {
+  kind: HighlightKind;
+  minute: number;
+  side: Side;
+  /** The scorer, keeper or piece of woodwork the moment belongs to. */
+  title: string;
+  /** One line of context: the score it left, or the shot it denied. */
+  detail: string;
+  /** The recorded action around the moment, played back by the report. */
+  replay?: ReplayClip;
+}
+
+/** Where the pitch was when a replay took it over, so it can be put back. */
+interface ReplayRestore {
+  phase: SimPhase;
+  simTime: number;
+  ball: {
+    pos: { x: number; y: number; z: number };
+    vel: { x: number; y: number; z: number };
+    spin: number;
+    owner: number | null;
+    lastTouch: Side | null;
+    lastTouchId: number | null;
+  };
+  players: {
+    pos: Vec2;
+    vel: Vec2;
+    facing: number;
+    kickAt: number;
+    saveAt: number;
+    tackleAt: number;
+  }[];
+}
+
 /** A booking, kept in order so the HUD can flash it and the stats can total it. */
 export interface SimCard {
   side: Side;
@@ -55,6 +111,14 @@ export const FIELD = {
 /** Five changes per side, as at the 2026 World Cup. */
 export const MAX_SUBSTITUTIONS = 5;
 
+/** Replay recorder: ten poses a second and four seconds of run-up. */
+const REPLAY_INTERVAL = 0.1;
+const REPLAY_FRAMES = 40;
+const REPLAY_MIN_FRAMES = 8;
+const REPLAY_POSTROLL = 2.2;
+/** x, z, facing, velocity x, velocity z, kickAt, saveAt per player. */
+const REPLAY_STRIDE = 7;
+
 /** Driving a man further than this from the ball hides the switch hint. */
 const SWITCH_HINT_FAR = 12;
 
@@ -78,6 +142,10 @@ export interface SimPlayer {
   facing: number;
   stamina: number;
   tackleAt: number;
+  /** Sim time of the last struck ball, for the kick animation. */
+  kickAt: number;
+  /** Sim time of the last goalkeeper save, for the dive animation. */
+  saveAt: number;
   /** Yellow cards shown in this match; the second one is a red. */
   yellow: number;
   /** Sent off in this match and off the pitch. */
@@ -92,6 +160,8 @@ export const isUnavailable = (player: SimPlayer): boolean => player.sentOff || p
 export interface SimBall {
   pos: { x: number; y: number; z: number };
   vel: { x: number; y: number; z: number };
+  /** Sideways acceleration from the strike: the Magnus bend of a curling ball. */
+  spin: number;
   owner: number | null;
   lastTouch: Side | null;
   /** Id of the last player to touch the ball, used to name the scorer. */
@@ -203,6 +273,7 @@ export class MatchSimulation {
   readonly ball: SimBall = {
     pos: { x: 0, y: 0.12, z: 0 },
     vel: { x: 0, y: 0, z: 0 },
+    spin: 0,
     owner: null,
     lastTouch: 'home',
     lastTouchId: null
@@ -211,6 +282,9 @@ export class MatchSimulation {
 
   phase: SimPhase = 'kickoff';
   message = 'Kick off';
+  /** Sim time of the last shot into the woodwork, and where it struck. */
+  frameHitAt = -1;
+  frameHitPos: { x: number; y: number; z: number } | null = null;
   half: 1 | 2 = 1;
   homeGoals = 0;
   awayGoals = 0;
@@ -231,6 +305,13 @@ export class MatchSimulation {
   private switchReadyAt = 0;
   /** When the player was last switched by hand, so presses chain into a cycle. */
   private switchCursorAt = -Infinity;
+  /**
+   * The ball's owner when control was last taken by hand: `undefined` when no
+   * manual pick is standing, `null` while the ball was loose. The automatic
+   * pick stands down until the ball changes hands, so the change button means
+   * "this man" rather than "this man until the engine disagrees".
+   */
+  private manualHoldOwner: number | null | undefined = undefined;
 
   private readonly halfSeconds: number;
   private readonly onFinish?: (result: MatchResult) => void;
@@ -261,6 +342,19 @@ export class MatchSimulation {
   readonly cards: SimCard[] = [];
   /** Every goal, oldest first, credited to the player who put it in. */
   readonly goals: MatchGoal[] = [];
+  /**
+   * The match's highlight reel, oldest first. Instance state on purpose: a new
+   * simulation (and so a new match) starts with an empty list.
+   */
+  readonly highlights: MatchHighlight[] = [];
+  /** Rolling poses of the last few seconds, so a highlight can be recorded. */
+  private replayBuffer: ReplayFrame[] = [];
+  private replayAccum = 0;
+  /** The highlight still collecting its aftermath, if any. */
+  private openReplay: { clip: ReplayClip; until: number } | null = null;
+  private activeReplay: ReplayClip | null = null;
+  private replayAt = 0;
+  private replayRestore: ReplayRestore | null = null;
   /** Every substitution made, oldest first. */
   readonly substitutions: Substitution[] = [];
   /** Bumped when a shirt changes hands so the scene rebuilds that player's look. */
@@ -325,6 +419,8 @@ export class MatchSimulation {
           facing: side === 'home' ? Math.PI / 2 : -Math.PI / 2,
           stamina: 1,
           tackleAt: 0,
+          kickAt: 0,
+          saveAt: 0,
           yellow: 0,
           sentOff: false,
           suspended: false
@@ -344,6 +440,12 @@ export class MatchSimulation {
   /* ───────────────────────────── public API ───────────────────────────── */
 
   update(dt: number): void {
+    // A replay runs its recorded frames through the pitch and has its own
+    // close button, so it keeps running even if the match was paused.
+    if (this.activeReplay) {
+      this.advanceReplay(dt);
+      return;
+    }
     if (this.paused) return;
     const step = 1 / 120;
     // Absorb up to half a second of frame time. On a slow device the match
@@ -422,6 +524,9 @@ export class MatchSimulation {
     if (!next) return;
     this.setControlled(next.id);
     this.switchCursorAt = this.simTime;
+    // The pick stands until the ball changes hands, so the player keeps the man
+    // he asked for instead of losing him to the automatic switch.
+    this.manualHoldOwner = this.ball.owner;
     this.switchReadyAt = this.simTime + 0.3;
   }
 
@@ -468,6 +573,8 @@ export class MatchSimulation {
     out.isGK = incoming.role === 'GK';
     out.yellow = 0;
     out.tackleAt = 0;
+    out.kickAt = 0;
+    out.saveAt = 0;
     out.stamina = 1;
     this.subsUsed[side] += 1;
 
@@ -482,6 +589,95 @@ export class MatchSimulation {
     this.substitutions.push(record);
     this.squadVersion += 1;
     return record;
+  }
+
+  /** Match clock in seconds, for animations keyed off recent actions. */
+  get now(): number {
+    return this.simTime;
+  }
+
+  /** True while a recorded highlight is being played over the pitch. */
+  get replaying(): boolean {
+    return this.activeReplay !== null;
+  }
+
+  /** Seconds into the replay clip, for the report's progress bar. */
+  get replayTime(): number {
+    return this.replayAt;
+  }
+
+  /** The clip on screen, or null in normal play. */
+  get replay(): ReplayClip | null {
+    return this.activeReplay;
+  }
+
+  /**
+   * Play a recorded highlight back through the pitch, framed by the goal
+   * celebration camera. Returns false if the moment was not recorded.
+   */
+  startReplay(highlight: MatchHighlight): boolean {
+    const clip = highlight.replay;
+    if (!clip || clip.frames.length < 2) return false;
+    if (this.activeReplay) this.stopReplay();
+    this.replayRestore = {
+      phase: this.phase,
+      simTime: this.simTime,
+      ball: {
+        pos: { ...this.ball.pos },
+        vel: { ...this.ball.vel },
+        spin: this.ball.spin,
+        owner: this.ball.owner,
+        lastTouch: this.ball.lastTouch,
+        lastTouchId: this.ball.lastTouchId
+      },
+      players: this.players.map((player) => ({
+        pos: { ...player.pos },
+        vel: { ...player.vel },
+        facing: player.facing,
+        kickAt: player.kickAt,
+        saveAt: player.saveAt,
+        tackleAt: player.tackleAt
+      }))
+    };
+    this.activeReplay = clip;
+    this.replayAt = 0;
+    this.phase = 'goal';
+    this.simTime = clip.frames[0].time;
+    this.applyReplayPose(clip.frames[0], clip.frames[0], 0);
+    return true;
+  }
+
+  /** Leave the replay and put the pitch back exactly as full time left it. */
+  stopReplay(): void {
+    const saved = this.replayRestore;
+    this.activeReplay = null;
+    this.replayAt = 0;
+    this.replayRestore = null;
+    if (!saved) return;
+    this.phase = saved.phase;
+    this.simTime = saved.simTime;
+    this.ball.pos.x = saved.ball.pos.x;
+    this.ball.pos.y = saved.ball.pos.y;
+    this.ball.pos.z = saved.ball.pos.z;
+    this.ball.vel.x = saved.ball.vel.x;
+    this.ball.vel.y = saved.ball.vel.y;
+    this.ball.vel.z = saved.ball.vel.z;
+    this.ball.spin = saved.ball.spin;
+    this.ball.owner = saved.ball.owner;
+    this.ball.lastTouch = saved.ball.lastTouch;
+    this.ball.lastTouchId = saved.ball.lastTouchId;
+    saved.players.forEach((pose, index) => {
+      const player = this.players[index];
+      if (!player) return;
+      player.pos.x = pose.pos.x;
+      player.pos.z = pose.pos.z;
+      player.vel.x = pose.vel.x;
+      player.vel.z = pose.vel.z;
+      player.facing = pose.facing;
+      player.kickAt = pose.kickAt;
+      player.saveAt = pose.saveAt;
+      player.tackleAt = pose.tackleAt;
+    });
   }
 
   drainEvents(): SimEventType[] {
@@ -543,6 +739,7 @@ export class MatchSimulation {
 
   private step(dt: number): void {
     this.simTime += dt;
+    this.recordReplay(dt);
 
     if (this.phase === 'fulltime') return;
 
@@ -769,6 +966,7 @@ export class MatchSimulation {
     if (this.controlledId === id) return;
     this.controlledId = id;
     this.controlledSince = this.simTime;
+    this.manualHoldOwner = undefined;
   }
 
   private updateControlled(): void {
@@ -785,6 +983,14 @@ export class MatchSimulation {
       return;
     }
     if (best.id === current.id) return;
+    // A man taken by hand keeps control until the ball changes hands. The
+    // automatic pick is only a default, and overriding it is the whole point of
+    // the change button; re-taking him a moment later made the button look
+    // broken.
+    if (this.manualHoldOwner !== undefined) {
+      if (this.ball.owner === this.manualHoldOwner) return;
+      this.manualHoldOwner = undefined;
+    }
     // Hold the man you are driving. With the ball loose, control only moves
     // when a teammate is genuinely on it and you are nowhere near: chasing a
     // pass, a rebound or a knock-down used to hand your player to the AI on
@@ -838,8 +1044,8 @@ export class MatchSimulation {
       this.ball.owner = player.id;
       this.ball.vel = { x: 0, y: 0, z: 0 };
       player.vel = { x: 0, z: 0 };
-      this.saves[player.side] += 1;
-      this.emit('save');
+      player.saveAt = this.simTime;
+      this.recordSave(player);
     }
 
     if (this.ball.owner === player.id) {
@@ -1133,11 +1339,20 @@ export class MatchSimulation {
     const aimZ = target.pos.z + target.vel.z * lead - from.pos.z;
     const aimLength = Math.hypot(aimX, aimZ) || 1;
 
+    // A long ball bends in the air. The aim is pulled off line by the drift the
+    // curl will add, so a bending cross still arrives at the man it was for.
+    const curl = reach > 18 ? (Math.random() * 2 - 1) * 1.7 : 0;
+    const bend = 0.5 * curl * lead * lead;
+    const bentX = aimX - bend * (-aimZ / aimLength);
+    const bentZ = aimZ - bend * (aimX / aimLength);
+    const bentLength = Math.hypot(bentX, bentZ) || 1;
+
     this.releaseBall(from, {
-      x: (aimX / aimLength) * speed,
+      x: (bentX / bentLength) * speed,
       y: lift,
-      z: (aimZ / aimLength) * speed
+      z: (bentZ / bentLength) * speed
     });
+    this.ball.spin = curl;
     this.passAim = {
       id: target.id,
       point: { x: target.pos.x + target.vel.x * lead, z: target.pos.z + target.vel.z * lead },
@@ -1364,8 +1579,16 @@ export class MatchSimulation {
     const speed = clamp(27 + team.ratings.attack / 12 - distance * 0.12, 18, 34);
     const flight = Math.max(0.16, distance / speed);
 
+    // A struck ball curls. Pick a sideways acceleration, then aim off by the
+    // drift it will produce, so the bend still arrives inside the frame.
+    const direction = goalX - player.pos.x >= 0 ? 1 : -1;
+    const curve = (Math.random() * 2 - 1) * 3.6;
+    const drift = clamp(0.5 * curve * flight * flight, -1.25, 1.25);
+    const aimedZ =
+      clamp(targetZ - drift * direction, -FIELD.goalHalfWidth - 1, FIELD.goalHalfWidth + 1) -
+      player.pos.z;
     const dx = goalX - player.pos.x;
-    const dz = clamp(targetZ, -FIELD.goalHalfWidth - 1.2, FIELD.goalHalfWidth + 1.2) - player.pos.z;
+    const dz = aimedZ;
     const length = Math.hypot(dx, dz) || 1;
 
     this.releaseBall(player, {
@@ -1373,12 +1596,14 @@ export class MatchSimulation {
       y: (targetY - 0.2 + 4.9 * flight * flight) / flight,
       z: (dz / length) * speed
     });
+    this.ball.spin = curve;
     this.touchLock.set(player.id, this.simTime + 0.35);
     this.shots[player.side] += 1;
     this.emit('kick');
   }
 
   private releaseBall(from: SimPlayer, velocity: { x: number; y: number; z: number }): void {
+    from.kickAt = this.simTime;
     this.ball.owner = null;
     this.ball.lastTouch = from.side;
     this.ball.lastTouchId = from.id;
@@ -1394,6 +1619,7 @@ export class MatchSimulation {
       z: from.pos.z + forwardZ * 0.7
     };
     this.ball.vel = velocity;
+    this.ball.spin = 0;
   }
 
   /* ───────────────────────────── ball physics ───────────────────────────── */
@@ -1408,6 +1634,7 @@ export class MatchSimulation {
       this.ball.pos.z = owner.pos.z + forwardZ * 0.62;
       this.ball.pos.y = 0.16;
       this.ball.vel = { x: owner.vel.x, y: 0, z: owner.vel.z };
+      this.ball.spin = 0;
       this.ball.lastTouch = owner.side;
       this.ball.lastTouchId = owner.id;
       return;
@@ -1421,6 +1648,15 @@ export class MatchSimulation {
       this.ball.vel.x *= drag;
       this.ball.vel.y *= drag;
       this.ball.vel.z *= drag;
+    }
+    // Magnus bend: accelerate square to the direction of travel, so a struck
+    // ball curls instead of drifting off line.
+    if (this.ball.pos.y > 0.2 && this.ball.spin !== 0) {
+      const vx = this.ball.vel.x;
+      const vz = this.ball.vel.z;
+      const horizontal = Math.hypot(vx, vz) || 1;
+      this.ball.vel.x += (-vz / horizontal) * this.ball.spin * dt;
+      this.ball.vel.z += (vx / horizontal) * this.ball.spin * dt;
     }
     this.ball.pos.x += this.ball.vel.x * dt;
     this.ball.pos.y += this.ball.vel.y * dt;
@@ -1447,6 +1683,8 @@ export class MatchSimulation {
 
     this.checkGoal();
     if (this.phase !== 'playing') return;
+
+    this.checkFrame();
 
     this.checkOutOfPlay();
     if (this.phase !== 'playing') return;
@@ -1486,10 +1724,60 @@ export class MatchSimulation {
     this.phase = 'goal';
     this.phaseTimer = 2.2;
     this.message = 'GOAL!';
+    this.addHighlight({
+      kind: 'goal',
+      minute: this.minute(),
+      side: scorer,
+      title: toucher
+        ? toucher.side !== scorer
+          ? `Own goal — ${toucher.name}`
+          : toucher.name
+        : scorer === 'home'
+          ? this.home.name
+          : this.away.name,
+      detail: `${this.home.code} ${this.homeGoals}–${this.awayGoals} ${this.away.code}`
+    });
     this.emit('goal');
   }
 
   private lastScorer: Side = 'home';
+
+  /** Posts and crossbar: the ball rebounds and the frame records the strike. */
+  private checkFrame(): void {
+    const ball = this.ball;
+    if (Math.abs(ball.pos.x) < FIELD.halfLength - 0.3) return;
+    if (this.simTime - this.frameHitAt < 0.2) return;
+    const goalX = ball.pos.x > 0 ? FIELD.halfLength : -FIELD.halfLength;
+    if (Math.sign(ball.vel.x) !== Math.sign(goalX)) return;
+
+    const post =
+      Math.abs(Math.abs(ball.pos.z) - FIELD.goalHalfWidth) < 0.24 &&
+      ball.pos.y < FIELD.goalHeight - 0.08;
+    const bar =
+      Math.abs(ball.pos.y - FIELD.goalHeight) < 0.2 &&
+      Math.abs(ball.pos.z) < FIELD.goalHalfWidth;
+    if (!post && !bar) return;
+
+    this.frameHitAt = this.simTime;
+    this.frameHitPos = { x: ball.pos.x, y: ball.pos.y, z: ball.pos.z };
+    this.addHighlight({
+      kind: 'woodwork',
+      minute: this.minute(),
+      // The side attacking that goal, not the last boot on the ball: a keeper's
+      // touch should not turn a shot against the post into the keeper's moment.
+      side: ball.pos.x >= 0 ? 'home' : 'away',
+      title: bar ? 'Crossbar' : 'Post',
+      detail: `${bar ? 'Rattled the bar' : 'Struck the post'} · ${this.home.code} ${this.homeGoals}–${this.awayGoals} ${this.away.code}`
+    });
+    if (bar) {
+      this.ball.vel.y = -Math.abs(this.ball.vel.y) * 0.5 - 1.4;
+      this.ball.vel.x *= 0.5;
+    } else {
+      this.ball.vel.x = -this.ball.vel.x * 0.42;
+      this.ball.vel.z += (ball.pos.z > 0 ? 1 : -1) * 2.4;
+    }
+    this.ball.spin *= 0.4;
+  }
 
   private checkOutOfPlay(): void {
     const ball = this.ball;
@@ -1566,8 +1854,7 @@ export class MatchSimulation {
         };
         this.ball.lastTouch = keeper.side;
         this.ball.lastTouchId = keeper.id;
-        this.saves[keeper.side] += 1;
-        this.emit('save');
+        this.recordSave(keeper);
       } else {
         // Beaten: let the shot run its course.
         this.gkSaveAt.set(keeper.id, this.simTime + 0.4);
@@ -1806,9 +2093,17 @@ export class MatchSimulation {
   private endHalf(): void {
     if (this.half === 1) {
       this.half = 2;
+      // The break reads 45:00; the second half starts its own clock.
+      this.elapsed = 0;
       this.phase = 'halftime';
-      this.phaseTimer = 2.6;
+      // Long enough for the half-time card to be read, with play frozen.
+      this.phaseTimer = 4.4;
       this.message = 'Half time';
+      // A replay should not carry the interval: start the second half's
+      // recorded run-up from scratch, and close a clip caught by the whistle.
+      this.replayBuffer = [];
+      this.replayAccum = 0;
+      this.openReplay = null;
       this.emit('whistle');
       return;
     }
@@ -1897,6 +2192,127 @@ export class MatchSimulation {
         }
       }
     }
+  }
+
+  /** Count and announce a save, and put it on the reel. */
+  private recordSave(keeper: SimPlayer): void {
+    this.saves[keeper.side] += 1;
+    this.addHighlight({
+      kind: 'save',
+      minute: this.minute(),
+      side: keeper.side,
+      title: keeper.name,
+      detail: `Kept out ${keeper.side === 'home' ? this.away.code : this.home.code}'s shot`
+    });
+    this.emit('save');
+  }
+
+  private addHighlight(highlight: MatchHighlight): void {
+    const frames = this.replayBuffer.slice();
+    if (frames.length >= REPLAY_MIN_FRAMES) {
+      const first = frames[0];
+      const last = frames[frames.length - 1];
+      highlight.replay = { frames, moment: last.time - first.time };
+      // Keep recording past the moment so the finish and its aftermath play.
+      this.openReplay = { clip: highlight.replay, until: this.simTime + REPLAY_POSTROLL };
+    }
+    this.highlights.push(highlight);
+    // A wild match cannot grow the reel without bound; the newest 30 stand.
+    if (this.highlights.length > 30) this.highlights.shift();
+  }
+
+  /* ───────────────────────────── replay ───────────────────────────── */
+
+  /** Keep the rolling buffer, and grow the clip of the highlight just added. */
+  private recordReplay(dt: number): void {
+    this.replayAccum += dt;
+    if (this.replayAccum < REPLAY_INTERVAL) return;
+    this.replayAccum = 0;
+    if (this.phase === 'halftime' || this.phase === 'fulltime') return;
+    const frame = this.captureReplayFrame();
+    this.replayBuffer.push(frame);
+    if (this.replayBuffer.length > REPLAY_FRAMES) this.replayBuffer.shift();
+    const open = this.openReplay;
+    if (!open) return;
+    open.clip.frames.push(frame);
+    if (this.simTime >= open.until) this.openReplay = null;
+  }
+
+  private captureReplayFrame(): ReplayFrame {
+    const pose = new Float32Array(this.players.length * REPLAY_STRIDE);
+    this.players.forEach((player, index) => {
+      const at = index * REPLAY_STRIDE;
+      pose[at] = player.pos.x;
+      pose[at + 1] = player.pos.z;
+      pose[at + 2] = player.facing;
+      pose[at + 3] = player.vel.x;
+      pose[at + 4] = player.vel.z;
+      pose[at + 5] = player.kickAt;
+      pose[at + 6] = player.saveAt;
+    });
+    return {
+      time: this.simTime,
+      ball: {
+        x: this.ball.pos.x,
+        y: this.ball.pos.y,
+        z: this.ball.pos.z,
+        vx: this.ball.vel.x,
+        vy: this.ball.vel.y,
+        vz: this.ball.vel.z
+      },
+      pose
+    };
+  }
+
+  private advanceReplay(dt: number): void {
+    const clip = this.activeReplay;
+    if (!clip) return;
+    const frames = clip.frames;
+    const start = frames[0].time;
+    const span = frames[frames.length - 1].time - start;
+    this.replayAt += dt;
+    if (this.replayAt >= span) {
+      this.stopReplay();
+      return;
+    }
+    const at = start + this.replayAt;
+    let index = 1;
+    while (index < frames.length - 1 && frames[index].time < at) index += 1;
+    const before = frames[Math.max(0, index - 1)];
+    const after = frames[index];
+    const gap = Math.max(0.0001, after.time - before.time);
+    const mix = clamp((at - before.time) / gap, 0, 1);
+    this.applyReplayPose(before, after, mix);
+    this.simTime = before.time + gap * mix;
+  }
+
+  /** Write an interpolated recorded pose into the pitch's live player state. */
+  private applyReplayPose(before: ReplayFrame, after: ReplayFrame, mix: number): void {
+    const lerp = (a: number, b: number) => a + (b - a) * mix;
+    this.ball.pos.x = lerp(before.ball.x, after.ball.x);
+    this.ball.pos.y = lerp(before.ball.y, after.ball.y);
+    this.ball.pos.z = lerp(before.ball.z, after.ball.z);
+    this.ball.vel.x = lerp(before.ball.vx, after.ball.vx);
+    this.ball.vel.y = lerp(before.ball.vy, after.ball.vy);
+    this.ball.vel.z = lerp(before.ball.vz, after.ball.vz);
+    this.ball.owner = null;
+    this.ball.spin = 0;
+    const a = before.pose;
+    const b = after.pose;
+    this.players.forEach((player, index) => {
+      const at = index * REPLAY_STRIDE;
+      player.pos.x = lerp(a[at], b[at]);
+      player.pos.z = lerp(a[at + 1], b[at + 1]);
+      // Facing wraps at ±π, so turn the short way round.
+      let turn = b[at + 2] - a[at + 2];
+      while (turn > Math.PI) turn -= Math.PI * 2;
+      while (turn < -Math.PI) turn += Math.PI * 2;
+      player.facing = a[at + 2] + turn * mix;
+      player.vel.x = lerp(a[at + 3], b[at + 3]);
+      player.vel.z = lerp(a[at + 4], b[at + 4]);
+      player.kickAt = b[at + 5];
+      player.saveAt = b[at + 6];
+    });
   }
 
   private emit(event: SimEventType): void {

@@ -503,6 +503,7 @@ export default function App() {
             setSettings((value) => ({ ...value, cameraAngle, cameraAngleChosen: true }))
           }
           quality={settings.quality}
+          controlScale={settings.controlScale}
           onFinish={finishMatch}
           onQuit={quitMatch}
         />

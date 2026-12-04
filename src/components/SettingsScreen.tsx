@@ -97,9 +97,29 @@ export function SettingsScreen({ settings, onChange, onBack, onClearSaves }: Set
               max={1}
               step={0.05}
               value={settings.cameraZoom}
-              onChange={(event) => update({ cameraZoom: Number(event.target.value) })}
+              onChange={(event) =>
+                update({ cameraZoom: Number(event.target.value), cameraZoomChosen: true })
+              }
             />
             <span>{Math.round(settings.cameraZoom * 100)}%</span>
+          </div>
+        </div>
+
+        <div className="setting-row is-stacked">
+          <div>
+            <strong>Touch controls</strong>
+            <small>Size of the stick and action buttons on a phone or tablet</small>
+          </div>
+          <div className="slider-row">
+            <input
+              type="range"
+              min={0.85}
+              max={1.25}
+              step={0.05}
+              value={settings.controlScale}
+              onChange={(event) => update({ controlScale: Number(event.target.value) })}
+            />
+            <span>{Math.round(settings.controlScale * 100)}%</span>
           </div>
         </div>
       </div>
