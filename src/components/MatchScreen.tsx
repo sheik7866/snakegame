@@ -380,8 +380,51 @@ export function MatchScreen({
           </div>
         </div>
 
-        {snapshot.message && !intro && !result && (
+        {snapshot.message && !intro && !result && snapshot.phase !== 'halftime' && (
           <div className={`match-banner phase-${snapshot.phase}`}>{snapshot.message}</div>
+        )}
+
+        {!practice && !intro && !result && snapshot.phase === 'halftime' && (
+          <div className="overlay match-break-overlay">
+            <div className="overlay-card break-card">
+              <p className="kicker">Half time</p>
+              <div className="break-score">
+                <span>{home.code}</span>
+                <b>
+                  {homeScore} <i>–</i> {awayScore}
+                </b>
+                <span>{away.code}</span>
+              </div>
+              <p className="overlay-text">
+                {homeScore === awayScore
+                  ? `Level at the break · ${home.name} vs ${away.name}`
+                  : `${homeScore > awayScore ? home.name : away.name} lead at the break`}
+              </p>
+              <div className="pause-stats break-stats">
+                <span>
+                  <b>{snapshot.possession}%</b>
+                  <small>Possession</small>
+                </span>
+                <span>
+                  <b>
+                    {snapshot.shotsHome}–{snapshot.shotsAway}
+                  </b>
+                  <small>Shots</small>
+                </span>
+                <span>
+                  <b>
+                    {snapshot.homeYellows}–{snapshot.awayYellows}
+                  </b>
+                  <small>Cards</small>
+                </span>
+                <span>
+                  <b>{snapshot.minute}'</b>
+                  <small>Minute</small>
+                </span>
+              </div>
+              <p className="break-note">Second half kicks off in a moment.</p>
+            </div>
+          </div>
         )}
 
         {card && !intro && !result && (
@@ -672,6 +715,7 @@ export function MatchScreen({
             result={result}
             practice={practice}
             knockout={knockout}
+            highlights={sim.highlights}
             onContinue={() => onFinish(result)}
           />
         )}

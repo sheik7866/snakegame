@@ -14,6 +14,7 @@ import { ratingsFor } from '../src/data/playerRatings';
 import { expressionFor, type ExpressionContext } from '../src/three/playerExpression';
 import { shouldJump } from '../src/three/aerial';
 import { NET_RIPPLE_DURATION, netRippleOffset } from '../src/three/netRipple';
+import { crowdMotion, flagWave } from '../src/three/crowd';
 import { SaveManager } from '../src/save/SaveManager';
 import {
   FIELD,
@@ -271,7 +272,9 @@ check(
   'the HUD names the controlled player'
 );
 
-for (let frame = 0; frame < 3600; frame += 1) {
+// The half-time card spends a few seconds of the match budget, so the loop
+// runs longer than two halves plus restarts.
+for (let frame = 0; frame < 4800; frame += 1) {
   match.input.forward = 1;
   match.input.right = frame % 200 < 100 ? 1 : 0;
   if (frame % 25 === 0) match.press('shoot');
@@ -1202,7 +1205,8 @@ const reportFullTime = new MatchSimulation({
 });
 const reportBooked = reportFullTime.players.find((p) => p.side === 'away' && p.role === 'MID')!;
 reportFullTime.issueCard(reportBooked, 'yellow', 'Late challenge');
-for (let frame = 0; frame < 420; frame += 1) reportFullTime.update(1 / 60);
+// The half-time card adds a few seconds to the match before the second half.
+for (let frame = 0; frame < 640; frame += 1) reportFullTime.update(1 / 60);
 check(reportBox.result !== null, 'full time hands the report a result');
 check(
   reportBox.result?.cards?.length === 1 &&
@@ -1486,6 +1490,10 @@ woodwork.ball.vel = { x: 16, y: 0, z: 0 };
 for (let frame = 0; frame < 8; frame += 1) woodwork.update(1 / 60);
 check(woodwork.frameHitAt >= 0 && woodwork.frameHitPos !== null, 'a shot off the post is recorded');
 check(woodwork.ball.vel.x < 0, 'the frame rebounds the ball');
+check(
+  woodwork.highlights.some((highlight) => highlight.kind === 'woodwork'),
+  'a shot off the frame joins the highlight reel'
+);
 
 // Header jump trigger: high ball, within reach.
 check(
@@ -1505,6 +1513,153 @@ check(
 check(
   netRippleOffset(NET_RIPPLE_DURATION + 0.1, 0.5, 0.4) === 0,
   'the net is back at rest once the ripple ends'
+);
+
+console.log('\nCrowd life');
+const maxLift = (energy: number) => {
+  let peak = 0;
+  for (let time = 0; time < 6; time += 0.05) {
+    peak = Math.max(peak, Math.abs(crowdMotion(time, 0.3, energy).lift));
+  }
+  return peak;
+};
+check(
+  crowdMotion(1.2, 0.4, 0).lift !== crowdMotion(1.7, 0.4, 0).lift,
+  'the stand bobs as the match clock runs'
+);
+check(
+  crowdMotion(2.5, 0.4, 0).lift === crowdMotion(2.5, 0.4, 0).lift,
+  'a frozen clock holds the crowd still'
+);
+check(
+  Math.abs(crowdMotion(0.9, 0.2, 0).lift) <= 0.051 &&
+    Math.abs(crowdMotion(0.9, 0.2, 0).sway) <= 0.031,
+  'ambient sway stays a small lean'
+);
+check(maxLift(1) > maxLift(0) * 2, 'a goal makes the stand bounce harder');
+check(flagWave(0, 3, 0.2) === 0, 'a flag stays pinned to its pole');
+check(
+  flagWave(0.8, 3, 0.2) !== flagWave(0.8, 3.4, 0.2),
+  'flags wave as the match clock runs'
+);
+check(Math.abs(flagWave(1, 3, 0.2)) <= 0.22, 'the flag wave stays inside the cloth');
+
+console.log('\nBreak presentation');
+const breakGame = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 2
+});
+let atBreak = false;
+for (let frame = 0; frame < 500 && !atBreak; frame += 1) {
+  breakGame.update(1 / 60);
+  atBreak = breakGame.phase === 'halftime';
+}
+const breakSnapshot = breakGame.snapshot();
+check(atBreak && breakGame.half === 2, 'the first half ends in a half-time break');
+check(
+  breakSnapshot.phase === 'halftime' && breakSnapshot.clock === '45:00',
+  'the half-time card reads 45:00 with the break phase'
+);
+const frozenPlayers = breakGame.players.map((player) => ({ x: player.pos.x, z: player.pos.z }));
+const frozenBall = { ...breakGame.ball.pos };
+for (let frame = 0; frame < 120; frame += 1) breakGame.update(1 / 60);
+check(breakGame.phase === 'halftime', 'play stays stopped through the half-time card');
+check(
+  breakGame.players.every(
+    (player, index) =>
+      player.pos.x === frozenPlayers[index].x && player.pos.z === frozenPlayers[index].z
+  ) && breakGame.ball.pos.x === frozenBall.x,
+  'nobody moves while the break is up'
+);
+for (let frame = 0; frame < 300; frame += 1) breakGame.update(1 / 60);
+check(
+  breakGame.phase !== 'halftime' && breakGame.half === 2,
+  'the second half kicks off after the break'
+);
+
+console.log('\nHighlights');
+const reel = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+check(reel.highlights.length === 0, 'a fresh match starts with an empty highlight reel');
+for (let frame = 0; frame < 100; frame += 1) reel.update(1 / 60);
+const parkAndScore = () => {
+  reel.phase = 'playing';
+  for (const player of reel.players) {
+    player.pos = { x: player.side === 'home' ? -30 : 30, z: 32 };
+    player.vel = { x: 0, z: 0 };
+  }
+  reel.ball.owner = null;
+  reel.ball.pos = { x: FIELD.halfLength - 2, y: 0.3, z: 0 };
+  reel.ball.vel = { x: 24, y: 0, z: 0 };
+  for (let frame = 0; frame < 30 && reel.phase !== 'goal'; frame += 1) reel.update(1 / 60);
+};
+parkAndScore();
+check(
+  reel.homeGoals === 1 && reel.highlights.filter((highlight) => highlight.kind === 'goal').length === 1,
+  'the first goal joins the highlight reel'
+);
+for (let frame = 0; frame < 260; frame += 1) reel.update(1 / 60);
+parkAndScore();
+check(
+  reel.homeGoals === 2 &&
+    reel.highlights.filter((highlight) => highlight.kind === 'goal').length === 2,
+  'two goals in one match both make the reel'
+);
+check(
+  reel.highlights.every((highlight) => Number.isFinite(highlight.minute) && highlight.minute >= 0),
+  'every highlight carries its match minute'
+);
+check(
+  reel.highlights[reel.highlights.length - 1].detail.includes('2'),
+  'the reel keeps the score each moment left'
+);
+const nextMatch = new MatchSimulation({
+  home: getTeam('ESP'),
+  away: getTeam('GER'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+check(nextMatch.highlights.length === 0, 'the next match starts with a clean reel');
+
+// A keeper save is a highlight too: shoot until one is held.
+const saveReel = new MatchSimulation({
+  home: getTeam('BRA'),
+  away: getTeam('ARG'),
+  userSide: 'home',
+  halfSeconds: 600
+});
+const saveKeeper = saveReel.players.find((player) => player.isGK && player.side === 'away');
+let keptOut = false;
+for (let attempt = 0; attempt < 40 && !keptOut; attempt += 1) {
+  saveReel.phase = 'playing';
+  for (const player of saveReel.players) {
+    if (player.isGK) continue;
+    player.pos = { x: player.side === 'home' ? -40 : 40, z: 30 };
+    player.vel = { x: 0, z: 0 };
+  }
+  saveReel.ball.owner = null;
+  saveReel.ball.pos = { x: FIELD.halfLength - 9, y: 0.5, z: 0 };
+  saveReel.ball.vel = { x: 24, y: 0.4, z: 0 };
+  for (let frame = 0; frame < 30; frame += 1) {
+    // Keep the keeper in the shot's path: the engine's own save test does the rest.
+    if (saveKeeper) {
+      saveKeeper.pos = { x: FIELD.halfLength - 1.6, z: 0 };
+      saveKeeper.vel = { x: 0, z: 0 };
+    }
+    saveReel.update(1 / 60);
+    if (saveReel.saves.away > 0) break;
+  }
+  keptOut = saveReel.saves.away > 0;
+}
+check(
+  keptOut && saveReel.highlights.some((highlight) => highlight.kind === 'save'),
+  'a goalkeeper save joins the highlight reel'
 );
 
 console.log(`\n${passes} passed, ${failures} failed\n`);

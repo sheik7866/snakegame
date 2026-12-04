@@ -29,6 +29,19 @@ export interface Substitution {
   inName: string;
 }
 
+export type HighlightKind = 'goal' | 'save' | 'woodwork';
+
+/** A moment worth replaying, collected from the match as it is played. */
+export interface MatchHighlight {
+  kind: HighlightKind;
+  minute: number;
+  side: Side;
+  /** The scorer, keeper or piece of woodwork the moment belongs to. */
+  title: string;
+  /** One line of context: the score it left, or the shot it denied. */
+  detail: string;
+}
+
 /** A booking, kept in order so the HUD can flash it and the stats can total it. */
 export interface SimCard {
   side: Side;
@@ -278,6 +291,11 @@ export class MatchSimulation {
   readonly cards: SimCard[] = [];
   /** Every goal, oldest first, credited to the player who put it in. */
   readonly goals: MatchGoal[] = [];
+  /**
+   * The match's highlight reel, oldest first. Instance state on purpose: a new
+   * simulation (and so a new match) starts with an empty list.
+   */
+  readonly highlights: MatchHighlight[] = [];
   /** Every substitution made, oldest first. */
   readonly substitutions: Substitution[] = [];
   /** Bumped when a shirt changes hands so the scene rebuilds that player's look. */
@@ -877,8 +895,7 @@ export class MatchSimulation {
       this.ball.vel = { x: 0, y: 0, z: 0 };
       player.vel = { x: 0, z: 0 };
       player.saveAt = this.simTime;
-      this.saves[player.side] += 1;
-      this.emit('save');
+      this.recordSave(player);
     }
 
     if (this.ball.owner === player.id) {
@@ -1557,6 +1574,19 @@ export class MatchSimulation {
     this.phase = 'goal';
     this.phaseTimer = 2.2;
     this.message = 'GOAL!';
+    this.addHighlight({
+      kind: 'goal',
+      minute: this.minute(),
+      side: scorer,
+      title: toucher
+        ? toucher.side !== scorer
+          ? `Own goal — ${toucher.name}`
+          : toucher.name
+        : scorer === 'home'
+          ? this.home.name
+          : this.away.name,
+      detail: `${this.home.code} ${this.homeGoals}–${this.awayGoals} ${this.away.code}`
+    });
     this.emit('goal');
   }
 
@@ -1580,6 +1610,15 @@ export class MatchSimulation {
 
     this.frameHitAt = this.simTime;
     this.frameHitPos = { x: ball.pos.x, y: ball.pos.y, z: ball.pos.z };
+    this.addHighlight({
+      kind: 'woodwork',
+      minute: this.minute(),
+      // The side attacking that goal, not the last boot on the ball: a keeper's
+      // touch should not turn a shot against the post into the keeper's moment.
+      side: ball.pos.x >= 0 ? 'home' : 'away',
+      title: bar ? 'Crossbar' : 'Post',
+      detail: `${bar ? 'Rattled the bar' : 'Struck the post'} · ${this.home.code} ${this.homeGoals}–${this.awayGoals} ${this.away.code}`
+    });
     if (bar) {
       this.ball.vel.y = -Math.abs(this.ball.vel.y) * 0.5 - 1.4;
       this.ball.vel.x *= 0.5;
@@ -1665,8 +1704,7 @@ export class MatchSimulation {
         };
         this.ball.lastTouch = keeper.side;
         this.ball.lastTouchId = keeper.id;
-        this.saves[keeper.side] += 1;
-        this.emit('save');
+        this.recordSave(keeper);
       } else {
         // Beaten: let the shot run its course.
         this.gkSaveAt.set(keeper.id, this.simTime + 0.4);
@@ -1905,8 +1943,11 @@ export class MatchSimulation {
   private endHalf(): void {
     if (this.half === 1) {
       this.half = 2;
+      // The break reads 45:00; the second half starts its own clock.
+      this.elapsed = 0;
       this.phase = 'halftime';
-      this.phaseTimer = 2.6;
+      // Long enough for the half-time card to be read, with play frozen.
+      this.phaseTimer = 4.4;
       this.message = 'Half time';
       this.emit('whistle');
       return;
@@ -1996,6 +2037,25 @@ export class MatchSimulation {
         }
       }
     }
+  }
+
+  /** Count and announce a save, and put it on the reel. */
+  private recordSave(keeper: SimPlayer): void {
+    this.saves[keeper.side] += 1;
+    this.addHighlight({
+      kind: 'save',
+      minute: this.minute(),
+      side: keeper.side,
+      title: keeper.name,
+      detail: `Kept out ${keeper.side === 'home' ? this.away.code : this.home.code}'s shot`
+    });
+    this.emit('save');
+  }
+
+  private addHighlight(highlight: MatchHighlight): void {
+    this.highlights.push(highlight);
+    // A wild match cannot grow the reel without bound; the newest 30 stand.
+    if (this.highlights.length > 30) this.highlights.shift();
   }
 
   private emit(event: SimEventType): void {

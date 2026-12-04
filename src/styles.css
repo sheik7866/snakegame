@@ -2663,6 +2663,169 @@ tr.is-third .td-pos {
   font-weight: 700;
 }
 
+/* Half-time presentation */
+
+.match-break-overlay {
+  z-index: 5;
+  pointer-events: none;
+}
+
+.break-card {
+  width: min(480px, 100%);
+  animation: breakIn 0.35s ease both;
+}
+
+.break-score {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 4px 0 10px;
+  font-family: 'Anton', sans-serif;
+}
+
+.break-score span {
+  font-size: 18px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.break-score b {
+  font-size: 54px;
+  font-weight: 400;
+  line-height: 1;
+  color: #fff;
+}
+
+.break-score b i {
+  margin: 0 4px;
+  font-style: normal;
+  font-size: 30px;
+  color: #7f8fa4;
+}
+
+.break-stats {
+  margin: 16px 0 12px;
+}
+
+.break-note {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@keyframes breakIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Report tabs and the highlights reel */
+
+.report-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.report-tabs button {
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.report-tabs button b {
+  margin-left: 5px;
+  color: inherit;
+}
+
+.report-tabs button.is-active {
+  color: #08111d;
+  border-color: #ffd166;
+  background: #ffd166;
+}
+
+.highlight-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 44vh;
+  margin: 14px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  text-align: left;
+}
+
+.highlight {
+  display: grid;
+  grid-template-columns: 34px 74px 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 12.5px;
+}
+
+.highlight-minute {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.highlight-tag {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ffd166;
+}
+
+.highlight.is-save .highlight-tag {
+  color: #66d9ff;
+}
+
+.highlight.is-woodwork .highlight-tag {
+  color: #ff9f7a;
+}
+
+.highlight-team {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #cfd8e4;
+}
+
+.highlight-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.highlight-detail {
+  grid-column: 2 / -1;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.highlight-empty {
+  margin-top: 16px;
+}
+
 .report-modal {
   position: fixed;
   inset: 0;

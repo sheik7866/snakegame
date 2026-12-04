@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import type { MatchCardRecord, MatchGoal, MatchResult, Team } from '../types';
+import type { MatchHighlight } from '../three/sim/MatchSimulation';
 import { Flag } from './Flag';
 
 interface MatchReportProps {
@@ -9,6 +11,8 @@ interface MatchReportProps {
   knockout?: boolean;
   /** Button label; defaults to Continue (or Finish session in practice). */
   actionLabel?: string;
+  /** The played match's highlights, newest last. */
+  highlights?: MatchHighlight[];
   onContinue: () => void;
 }
 
@@ -52,8 +56,10 @@ export function MatchReport({
   practice = false,
   knockout = false,
   actionLabel,
+  highlights = [],
   onContinue
 }: MatchReportProps) {
+  const [view, setView] = useState<'report' | 'highlights'>('report');
   const goals = result.goals ?? [];
   const cards = result.cards ?? [];
   const homePossession = result.homePossession ?? 50;
@@ -88,8 +94,57 @@ export function MatchReport({
           {result.winner === 'draw' && knockout ? ' · a shootout decides this tie' : ''}
         </p>
 
-        <div className="report-columns">
-          {(['home', 'away'] as const).map((side) => {
+        <div className="report-tabs" role="tablist" aria-label="Match report view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'report'}
+            className={view === 'report' ? 'is-active' : ''}
+            onClick={() => setView('report')}
+          >
+            Report
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'highlights'}
+            className={view === 'highlights' ? 'is-active' : ''}
+            onClick={() => setView('highlights')}
+          >
+            Highlights <b>{highlights.length}</b>
+          </button>
+        </div>
+
+        {view === 'highlights' ? (
+          highlights.length === 0 ? (
+            <p className="report-empty highlight-empty">No highlights in this match.</p>
+          ) : (
+            <ul className="highlight-list">
+              {highlights.map((highlight, index) => (
+                <li
+                  className={`highlight is-${highlight.kind}`}
+                  key={`${highlight.kind}-${highlight.minute}-${index}`}
+                >
+                  <span className="highlight-minute">{highlight.minute}'</span>
+                  <span className="highlight-tag">
+                    {highlight.kind === 'goal'
+                      ? 'Goal'
+                      : highlight.kind === 'save'
+                        ? 'Save'
+                        : 'Woodwork'}
+                  </span>
+                  <span className="highlight-team">
+                    {highlight.side === 'home' ? home.code : away.code}
+                  </span>
+                  <span className="highlight-title">{highlight.title}</span>
+                  <span className="highlight-detail">{highlight.detail}</span>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : (
+          <div className="report-columns">
+            {(['home', 'away'] as const).map((side) => {
             const team = side === 'home' ? home : away;
             const teamGoals = goals.filter((goal) => goal.side === side);
             const teamCards = cards.filter((card) => card.side === side);
@@ -110,7 +165,8 @@ export function MatchReport({
               </section>
             );
           })}
-        </div>
+          </div>
+        )}
 
         <div className="report-stats">
           <div className="report-stat">
