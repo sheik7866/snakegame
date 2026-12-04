@@ -14,7 +14,7 @@ import type { MatchGoal, MatchResult, Side, Team } from '../../types';
 
 export type SimPhase = 'kickoff' | 'playing' | 'goal' | 'restart' | 'halftime' | 'fulltime';
 export type PlayerRole = 'GK' | 'DEF' | 'MID' | 'FWD';
-export type Action = 'pass' | 'shoot' | 'tackle';
+export type Action = 'pass' | 'shoot' | 'tackle' | 'switch';
 export type SimEventType = 'kick' | 'pass' | 'goal' | 'save' | 'whistle' | 'tackle' | 'card';
 export type RestartKind = 'throw' | 'corner' | 'goalkick' | 'freekick' | 'penalty';
 export type CardType = 'yellow' | 'red';
@@ -54,6 +54,9 @@ export const FIELD = {
 
 /** Five changes per side, as at the 2026 World Cup. */
 export const MAX_SUBSTITUTIONS = 5;
+
+/** Driving a man further than this from the ball hides the switch hint. */
+const SWITCH_HINT_FAR = 12;
 
 export interface Vec2 {
   x: number;
@@ -224,6 +227,10 @@ export class MatchSimulation {
   private pressTarget: number | null = null;
   private pressAttempted = false;
   private pressReadyAt = 0;
+  /** Debounce for the manual change-player button. */
+  private switchReadyAt = 0;
+  /** When the player was last switched by hand, so presses chain into a cycle. */
+  private switchCursorAt = -Infinity;
 
   private readonly halfSeconds: number;
   private readonly onFinish?: (result: MatchResult) => void;
@@ -236,10 +243,14 @@ export class MatchSimulation {
   private restartInfo: { side: Side; spot: Vec2; kind: RestartKind } | null = null;
   /** Teammates who were in an offside position when the last pass was played. */
   private offsideWatch: { side: Side; ids: number[] } | null = null;
+  /** The mate a pass is heading for, so he attacks the ball instead of holding shape. */
+  private passAim: { id: number; point: Vec2; until: number } | null = null;
   private offsideLockUntil = 0;
   private kickoffTaker: number | null = null;
   private firstKickoff: Side = 'home';
   private readonly touchLock = new Map<number, number>();
+  /** The ball has just been struck: nobody can trap it until it clears the boot. */
+  private pickupLockUntil = 0;
   private readonly gkSaveAt = new Map<number, number>();
   /** When a keeper picked the ball up, so he cannot hold it forever. */
   private readonly gkHoldSince = new Map<number, number>();
@@ -348,6 +359,10 @@ export class MatchSimulation {
 
   press(action: Action): void {
     if (this.paused) return;
+    if (action === 'switch') {
+      this.switchControl();
+      return;
+    }
     const owner = this.ballOwner();
     if (action === 'tackle') {
       if (owner && owner.side !== this.userSide && !owner.isGK) this.startPress(owner);
@@ -362,6 +377,52 @@ export class MatchSimulation {
     }
     if (action === 'pass') this.pass(owner);
     else this.shoot(owner);
+  }
+
+  /**
+   * Hand control to a teammate on demand. The automatic switch deliberately
+   * holds the man you are driving, so this is how you take the man you want.
+   * Repeated presses walk the team in order of how close they are to the ball
+   * — nearest first, then each one after him — and the cycle starts over from
+   * the nearest once you stop pressing.
+   */
+  nextSwitchTarget(): SimPlayer | null {
+    if (this.phase !== 'playing') return null;
+    const owner = this.ballOwner();
+    // No changing players while you are the one carrying the ball.
+    if (owner && owner.id === this.controlledId) return null;
+    const order = this.players
+      .filter((player) => player.side === this.userSide && !player.isGK && !isUnavailable(player))
+      .sort((a, b) => dist2(a.pos, this.ball.pos) - dist2(b.pos, this.ball.pos));
+    if (order.length < 2) return null;
+    // A press after a pause takes the nearest man, unless that is already you,
+    // in which case it moves on down the list so the button always does
+    // something. Presses in quick succession keep walking that order.
+    const chaining = this.simTime - this.switchCursorAt < 1.2;
+    const at = order.findIndex((player) => player.id === this.controlledId);
+    const next = !chaining && at !== 0 ? order[0] : order[at + 1 < order.length ? at + 1 : 0];
+    return next.id === this.controlledId ? null : next;
+  }
+
+  /**
+   * The man the scene should draw the switch hint on. That is normally the
+   * button's target, but nothing while you are driving a man well off the
+   * ball: the hint is noise when you are deliberately chasing elsewhere.
+   * Hiding it never changes what the button itself does.
+   */
+  switchHintTarget(): SimPlayer | null {
+    const current = this.userControlled();
+    if (current && dist2(current.pos, this.ball.pos) > SWITCH_HINT_FAR) return null;
+    return this.nextSwitchTarget();
+  }
+
+  private switchControl(): void {
+    if (this.simTime < this.switchReadyAt) return;
+    const next = this.nextSwitchTarget();
+    if (!next) return;
+    this.setControlled(next.id);
+    this.switchCursorAt = this.simTime;
+    this.switchReadyAt = this.simTime + 0.3;
   }
 
   /** Drop held stick and button state, e.g. when the match pauses or loses focus. */
@@ -724,11 +785,19 @@ export class MatchSimulation {
       return;
     }
     if (best.id === current.id) return;
-    // Hold the man you are driving unless another is clearly better placed,
-    // so control cannot ping-pong between two players every tick.
+    // Hold the man you are driving. With the ball loose, control only moves
+    // when a teammate is genuinely on it and you are nowhere near: chasing a
+    // pass, a rebound or a knock-down used to hand your player to the AI on
+    // the first tick anyone was marginally closer. An opponent in possession
+    // still gives you the defender nearest the ball.
     if (this.simTime - this.controlledSince < 0.4) return;
-    const gain = dist2(current.pos, this.ball.pos) - dist2(best.pos, this.ball.pos);
-    if (gain > 1.6) this.setControlled(best.id);
+    const mine = dist2(current.pos, this.ball.pos);
+    const theirs = dist2(best.pos, this.ball.pos);
+    if (owner) {
+      if (mine - theirs > 1.6) this.setControlled(best.id);
+    } else if (theirs < 6 && mine > 10) {
+      this.setControlled(best.id);
+    }
   }
 
   /** Fire a kick buffered just before the ball reached your side. */
@@ -886,7 +955,16 @@ export class MatchSimulation {
     let target = shape;
     let sprint = false;
 
-    if (ownerSide === null) {
+    const aim = this.passAim;
+    if (aim && aim.id === player.id && ownerSide === null && this.simTime < aim.until) {
+      // A pass is on its way to this player: run onto it rather than drift
+      // back into shape. Meet a ball that is already rolling in; otherwise
+      // attack the spot it is being played into.
+      const toBall = dist2(player.pos, ball.pos);
+      const rolling = Math.hypot(ball.vel.x, ball.vel.z);
+      target = rolling < 5 && toBall < 18 ? { x: ball.pos.x, z: ball.pos.z } : aim.point;
+      sprint = true;
+    } else if (ownerSide === null) {
       if (rank === 0) {
         target = { x: ball.pos.x, z: ball.pos.z };
         sprint = dist2(player.pos, target) > 4;
@@ -1028,20 +1106,101 @@ export class MatchSimulation {
     const dz = target.pos.z - from.pos.z;
     const distance = Math.hypot(dx, dz) || 1;
     // Pace the pass so it arrives at the target even with grass slowing it.
-    const speed = clamp(7.5 + distance * 0.38, 9, 24);
-    const lead = 0.18;
+    const pace = (reach: number): { speed: number; lift: number } => ({
+      speed: clamp(7.5 + reach * 0.38, 9, 24),
+      lift: 0.9 + reach * 0.03
+    });
+    // Lead the receiver by how long the pass actually takes to get there, so
+    // the ball meets the run instead of the ground he has already left. The
+    // aim distance and the flight time depend on each other, so settle them
+    // together (damped, so a mate running either way still converges) and pace
+    // the ball to the distance it really has to travel.
+    let pacing = pace(distance);
+    let lead = this.passTravelTime(distance, pacing.speed, pacing.lift);
+    let reach = distance;
+    for (let guess = 0; guess < 4; guess += 1) {
+      reach =
+        Math.hypot(
+          target.pos.x + target.vel.x * lead - from.pos.x,
+          target.pos.z + target.vel.z * lead - from.pos.z
+        ) || distance;
+      pacing = pace(reach);
+      const next = this.passTravelTime(reach, pacing.speed, pacing.lift);
+      lead = clamp(lead * 0.5 + next * 0.5, 0.15, 2.6);
+    }
+    const { speed, lift } = pacing;
     const aimX = target.pos.x + target.vel.x * lead - from.pos.x;
     const aimZ = target.pos.z + target.vel.z * lead - from.pos.z;
     const aimLength = Math.hypot(aimX, aimZ) || 1;
 
     this.releaseBall(from, {
       x: (aimX / aimLength) * speed,
-      y: 0.9 + distance * 0.03,
+      y: lift,
       z: (aimZ / aimLength) * speed
     });
+    this.passAim = {
+      id: target.id,
+      point: { x: target.pos.x + target.vel.x * lead, z: target.pos.z + target.vel.z * lead },
+      until: this.simTime + Math.max(1, lead + 0.9)
+    };
     this.touchLock.set(from.id, this.simTime + 0.3);
     this.emit('pass');
     this.watchOffside(from);
+  }
+
+  /** Distance from the nearest opponent to the straight line of a pass. */
+  private laneClearance(from: SimPlayer, to: Vec2): number {
+    const vx = to.x - from.pos.x;
+    const vz = to.z - from.pos.z;
+    const length = Math.hypot(vx, vz) || 1;
+    let nearest = Infinity;
+    for (const opponent of this.players) {
+      if (opponent.side === from.side || isUnavailable(opponent)) continue;
+      const along =
+        ((opponent.pos.x - from.pos.x) * vx + (opponent.pos.z - from.pos.z) * vz) /
+        (length * length);
+      if (along <= 0.02 || along >= 0.98) continue;
+      const across = Math.abs(
+        ((opponent.pos.x - from.pos.x) * vz - (opponent.pos.z - from.pos.z) * vx) / length
+      );
+      nearest = Math.min(nearest, across);
+    }
+    return nearest;
+  }
+
+  /**
+   * How long a pass of this pace takes to cover `travel` metres. Walks the same
+   * flight, bounce and rolling-resistance model the ball uses, so the lead
+   * given to a receiver matches the pass he is actually given.
+   */
+  private passTravelTime(travel: number, speed: number, lift: number): number {
+    const dt = 1 / 60;
+    let covered = 0;
+    let y = 0.24;
+    let vy = lift;
+    let vx = Math.max(0.1, speed);
+    for (let t = 0; t < 5; t += dt) {
+      vy -= 9.81 * dt;
+      if (y > 0.2) {
+        const drag = Math.max(0, 1 - 0.008 * Math.hypot(vx, vy) * dt);
+        vx *= drag;
+        vy *= drag;
+      }
+      covered += vx * dt;
+      y += vy * dt;
+      if (y <= 0.12) {
+        y = 0.12;
+        if (vy < -0.6) {
+          vy = -vy * 0.55;
+          vx *= 0.9;
+        } else {
+          vy = 0;
+          vx = Math.max(0, vx - 2.1 * dt);
+        }
+      }
+      if (covered >= travel) return t + dt;
+    }
+    return 5;
   }
 
   /** Award the free kick (or penalty) and stop play. */
@@ -1182,6 +1341,9 @@ export class MatchSimulation {
       const opponent = this.nearestOpponent(mate.pos, from.side);
       let score = alignment * 16 + forward * 6 - Math.abs(distance - 17) * 0.22;
       score -= Math.max(0, 9 - opponent.distance) * 1.1;
+      // Do not thread the ball through a defender standing in the lane: passes
+      // played through a body are the ones that never reach the receiver.
+      score -= Math.max(0, 3.5 - this.laneClearance(from, mate.pos)) * 3.5;
       score += mate.role === 'FWD' ? 1.5 : 0;
       if (score > bestScore) {
         bestScore = score;
@@ -1220,6 +1382,10 @@ export class MatchSimulation {
     this.ball.owner = null;
     this.ball.lastTouch = from.side;
     this.ball.lastTouchId = from.id;
+    // A struck ball needs a moment to travel: without this, a defender standing
+    // on the passer's toes swallows it on the very first frame, before it has
+    // moved a metre, and passes never survive their first step.
+    this.pickupLockUntil = this.simTime + 0.18;
     const forwardX = Math.sin(from.facing);
     const forwardZ = Math.cos(from.facing);
     this.ball.pos = {
@@ -1413,6 +1579,7 @@ export class MatchSimulation {
   private checkPickup(): void {
     const ball = this.ball;
     if (ball.pos.y > 1.75) return;
+    if (this.simTime < this.pickupLockUntil) return;
     const speed = Math.hypot(ball.vel.x, ball.vel.y, ball.vel.z);
     if (speed > 19) return;
 
@@ -1451,6 +1618,7 @@ export class MatchSimulation {
     this.ball.vel = { x: 0, y: 0, z: 0 };
     this.ball.lastTouch = best.side;
     this.ball.lastTouchId = best.id;
+    this.passAim = null;
   }
 
   /* ───────────────────────────── restarts & phases ───────────────────────────── */
@@ -1461,6 +1629,7 @@ export class MatchSimulation {
     this.message = label;
     this.restartInfo = { side, spot, kind };
     this.offsideWatch = null;
+    this.passAim = null;
     // There is no offside from a throw-in, corner or goal kick.
     if (kind === 'throw' || kind === 'corner' || kind === 'goalkick') {
       this.offsideLockUntil = this.simTime + 2;
